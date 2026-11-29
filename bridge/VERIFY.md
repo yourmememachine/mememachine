@@ -9,16 +9,16 @@ directory.
 The sections below are the dated verification log; this summary is
 the current state and supersedes their numbers.
 
-- **Tests:** bridge workspace **247 passed, 0 failed** (50
+- **Tests:** bridge workspace **248 passed, 0 failed** (50
   bridge-common unit + 4 cap-accounting property tests + 37 machine-bridge
-  + 35 solana-lock (34 + 1 precompile-cost) + 78 relayer + 28 proof bundle + 15 receipt
+  + 36 solana-lock (35 + 1 precompile-cost) + 78 relayer + 28 proof bundle + 15 receipt
   indexer, including the
   full local end-to-end drill and the 45-crossing volume drill);
   LaunchGuard **68 passed**, PQ vault **17 passed** and registry
   export **11 passed** (`programs/VERIFY.md`,
   `programs/PQ-VERIFY.md`); fork suite 66 OK.
-  Full `make verify` 2026-11-28: **827 passed, 0 failed**.
-  This run verifies commit `d67e868` (the mint-side
+  Full `make verify` 2026-11-29: **828 passed, 0 failed**.
+  This run verifies commit `71699d0` (the lock-side
   SetCap gating, validation and live-effect test; tests
   only, no program change, no SBF rebuild — the SBF
   pins below stand:
