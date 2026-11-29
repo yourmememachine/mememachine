@@ -26,7 +26,7 @@ Repositories / locations:
 | Solana OS (browser interface) | Hosted browser artifact (slug `solana-os`), source at `~/workspace/ts-spaces/solana-os/index.html` — not a GitHub repo |
 
 Verified totals at this date (`make verify`, 2026-11-29, against
-commit `71699d0`): **828 passed, 0 failed** — bridge workspace 248,
+commit `0f6edd1`): **829 passed, 0 failed** — bridge workspace 249,
 LaunchGuard 68, PQ Vault 17, registry export 11, RugCall 130, fork
 suite 66, resolver JS 114, app JS 174.
 
@@ -90,10 +90,10 @@ relayer exists (`bridge/crates/relayer/`) but has never run live;
 no asset has crossed, nothing here holds real funds.
 
 **Proven.** Built and tested locally only. Re-verified 2026-11-29:
-`cargo test --release` in `bridge/` — **248 passed, 0 failed**
+`cargo test --release` in `bridge/` — **249 passed, 0 failed**
 (54 bridge-common (50 unit + 4 cap-accounting property tests), 37 machine-bridge, 36 solana-lock
 including the precompile-cost test, 78 relayer including the
-full end-to-end drill, 28 proof bundle, 15 receipt indexer).
+full end-to-end drill, 29 proof bundle, 15 receipt indexer).
 Full output in `bridge/VERIFY.md`.
 
 **Honest limits.** SBF builds of all five programs in this repo are

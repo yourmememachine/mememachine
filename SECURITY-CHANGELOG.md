@@ -7,6 +7,18 @@ or the audit surface, it gets a line here in the same commit or
 the next one. Routine docs and test-count syncs are omitted unless
 they record a security finding.
 
+- **2026-11-29 — `0f6edd1`** Code-review debate round 16
+  (scope 4, third rotation: bridge-common + proof-bundle;
+  two reviewers, debate reconciled, B conceded the sole
+  finding). Proof-bundle `hex_decode_32` used
+  `u8::from_str_radix`, which accepts a leading `+`, so a
+  non-hex hash string verified as VALID (encoding
+  malleability only — decoded bytes still had to equal
+  the recomputed hash). The decoder now uses checked
+  nibble arithmetic. 1 new regression test. Off-chain
+  tooling only; no program change, no SBF rebuild.
+  Localnet only; not deployed.
+
 - **2026-11-27 — `fa03117`** Code-review debate round 14
   (scope 2, third rotation: relayer; two reviewers,
   debate reconciled, no finding killed). The startup
