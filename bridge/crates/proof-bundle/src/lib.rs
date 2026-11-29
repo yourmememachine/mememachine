@@ -259,12 +259,24 @@ fn hex_decode_32(field: &str, s: &str) -> Result<[u8; 32], BundleError> {
     // Slicing the &str at byte offsets panicked on a 64-byte string
     // whose multi-byte characters crossed an even boundary — a
     // verifier run on other people's files must reject, not crash.
+    // Debate round 2026-11-29 (A-F1): decode by nibble arithmetic on
+    // checked hex digits, not u8::from_str_radix — the latter accepts
+    // a leading '+', so a "+X" pair decoded like "0X" and a non-hex
+    // hash string verified as VALID.
+    fn hex_val(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
     let bytes = s.as_bytes();
     let mut out = [0u8; 32];
     for i in 0..32 {
-        let pair = std::str::from_utf8(&bytes[2 * i..2 * i + 2])
-            .map_err(|_| invalid("not hex"))?;
-        out[i] = u8::from_str_radix(pair, 16).map_err(|_| invalid("not hex"))?;
+        let hi = hex_val(bytes[2 * i]).ok_or_else(|| invalid("not hex"))?;
+        let lo = hex_val(bytes[2 * i + 1]).ok_or_else(|| invalid("not hex"))?;
+        out[i] = (hi << 4) | lo;
     }
     Ok(out)
 }
@@ -627,6 +639,43 @@ mod tests {
                 reason: "not hex".to_string(),
             })
         );
+    }
+
+    #[test]
+    fn debate_plus_prefixed_hash_rejected() {
+        // Debate round 2026-11-29 (A-F1): u8::from_str_radix accepts a
+        // leading '+', so a "+X" pair decoded like "0X" and a non-hex
+        // hash string verified as VALID. The documented contract is
+        // hex-only, with InvalidEncoding for anything else.
+        let s = format!("+f{}", "00".repeat(31));
+        assert_eq!(s.len(), 64);
+        assert_eq!(
+            hex_decode_32("message_hash", &s),
+            Err(BundleError::InvalidEncoding {
+                field: "message_hash".to_string(),
+                reason: "not hex".to_string(),
+            })
+        );
+        // End-to-end: malleate the first "0X" pair of a real bundle.
+        let fx = fixture();
+        let hash = fx.bundle.message_hash.clone();
+        let pos = hash
+            .as_bytes()
+            .chunks(2)
+            .position(|p| p[0] == b'0')
+            .map(|i| i * 2)
+            .expect("fixture hash contains a byte below 0x10");
+        let mut bundle = fx.bundle.clone();
+        bundle.message_hash = format!(
+            "{}+{}",
+            &hash[..pos],
+            &hash[pos + 1..]
+        );
+        assert_eq!(bundle.message_hash.len(), 64);
+        assert!(matches!(
+            verify_bundle(&bundle),
+            Err(BundleError::InvalidEncoding { .. })
+        ));
     }
 
     #[test]
