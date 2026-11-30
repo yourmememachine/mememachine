@@ -117,6 +117,10 @@ fi
 # Primordial allocation accounts (1 MACHINE = 1,000,000,000 lamports).
 # Subtotal 993,999,000 MACHINE = 993,999,000,000,000,000 lamports.
 PRIMORDIAL="$SCRIPT_DIR/.primordial.yaml"
+# Clean up on ANY exit, not only the success path: a failed build
+# otherwise leaves this file behind in livenet/ — the same stale-
+# state class the --force path above removes genesis-info.env for.
+trap 'rm -f "$PRIMORDIAL"' EXIT
 cat > "$PRIMORDIAL" <<EOF
 $FOUNDER:
   balance: 150000000000000000

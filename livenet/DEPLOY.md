@@ -203,6 +203,12 @@ To run them under systemd instead (recommended — auto-restart on crash
 or reboot), install the units:
 
 ```bash
+# The units' ReadWritePaths names livenet/ledgers (no "-" prefix):
+# systemd refuses to set up the mount namespace (226/NAMESPACE) if
+# it does not exist yet, and start-validator.sh only creates it from
+# inside the unit — after namespace setup. Create it first, owned
+# by the user the units run as.
+sudo install -d -o mememachine -g mememachine /opt/mememachine/livenet/ledgers
 sudo cp mememachine-validator-*.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mememachine-validator-1

@@ -38,6 +38,15 @@ case "$N" in
     1|2|3) ;;
     *) echo "Usage: $0 <1|2|3> [--background]" >&2; exit 1 ;;
 esac
+# Reject any other argument instead of silently ignoring it: a
+# mistyped flag (--backgroun) otherwise starts the validator in the
+# FOREGROUND of the operator's session, the opposite of what was
+# asked, with no error shown.
+case "${2:-}" in
+    ""|--background) ;;
+    *) echo "Usage: $0 <1|2|3> [--background]" >&2; exit 1 ;;
+esac
+[ $# -le 2 ] || { echo "Usage: $0 <1|2|3> [--background]" >&2; exit 1; }
 
 CONF="$SCRIPT_DIR/validators.conf"
 INFO="$SCRIPT_DIR/genesis-info.env"
@@ -157,7 +166,17 @@ ulimit -n 1000000 2>/dev/null || true
 
 if [ "$BACKGROUND" = 1 ]; then
     nohup "$AGAVE_BIN/agave-validator" "${ARGS[@]}" > "$SCRIPT_DIR/ledgers/v$N-stdout.log" 2>&1 &
-    echo "Validator $N started in background (pid $!). Log: ledgers/v$N-stdout.log"
+    VAL_PID=$!
+    echo "Validator $N started in background (pid $VAL_PID). Log: ledgers/v$N-stdout.log"
+    # Mirror the root start-validator.sh check: a validator that
+    # dies instantly (port in use, ledger fault) must not be
+    # reported as started.
+    sleep 10
+    if ! kill -0 "$VAL_PID" 2>/dev/null; then
+        echo "ERROR: validator $N (pid $VAL_PID) exited within 10 seconds. Log: ledgers/v$N-stdout.log" >&2
+        tail -5 "$SCRIPT_DIR/ledgers/v$N-stdout.log" >&2 || true
+        exit 1
+    fi
 else
     exec "$AGAVE_BIN/agave-validator" "${ARGS[@]}"
 fi

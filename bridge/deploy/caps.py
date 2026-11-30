@@ -56,6 +56,17 @@ def main():
     if args.planned_locked_supply <= 0:
         print("planned locked supply must be > 0", file=sys.stderr)
         return 1
+    if args.planned_locked_supply > U64_MAX:
+        # The supply itself is printed back as the vault ceiling,
+        # which is a u64 program field (Initialize-only, no raise
+        # path): a supply above u64 max would produce a ceiling
+        # number that cannot ever be initialized with.
+        print(
+            f"planned locked supply {args.planned_locked_supply} exceeds "
+            "the programs' u64 vault-ceiling field",
+            file=sys.stderr,
+        )
+        return 1
     for name, pct in (("per-tx", args.per_tx_pct), ("daily", args.daily_pct)):
         if not pct.is_finite() or pct <= 0 or pct > 100:
             print(

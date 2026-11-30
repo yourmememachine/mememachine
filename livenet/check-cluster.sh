@@ -101,6 +101,14 @@ if [ -n "$SLOT1" ]; then
         say "slot advancing ($SLOT1 -> ${SLOT2:-?})" "FAIL"
         fail=1
     fi
+elif [ "$V1_SKIP" = 0 ]; then
+    # A failed first read is a FAIL, not a skip: this check is the
+    # only liveness-of-consensus probe in the script, and a wedged
+    # RPC that answers the per-validator probes but drops this read
+    # must not be certified. (The localhost-bind case above is the
+    # only legitimate skip, and it prints SKIP.)
+    say "slot advancing (first slot read failed)" "FAIL"
+    fail=1
 fi
 
 # Three voting validators with stake. Only the Current Validators

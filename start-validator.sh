@@ -42,7 +42,11 @@ if [ "$FRESH" = 1 ]; then
     rm -rf ledger-test
 fi
 
-if [ ! -f ledger-test/genesis.bin ]; then
+# Content-compare the genesis copy, like the keypairs below: a
+# copy interrupted mid-write leaves a genesis.bin that exists but
+# is truncated, and an existence check would strand that corrupt
+# working ledger forever (short of a manual --fresh).
+if ! cmp -s ledger/genesis.bin ledger-test/genesis.bin 2>/dev/null; then
     echo "Creating working ledger from shipped genesis..."
     rm -rf ledger-test
     cp -r ledger ledger-test

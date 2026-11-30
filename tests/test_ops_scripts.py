@@ -96,9 +96,13 @@ class FakeRPC:
     def __init__(self, vault_mint="SourceMint111", vault_is_token=True,
                  vault_amount="500", vault_decimals=6,
                  supply_amount="500", supply_decimals=6,
-                 vault_owner="VaultOwner111", mint_authority="BridgeAuthPDA111"):
+                 vault_owner="VaultOwner111", mint_authority="BridgeAuthPDA111",
+                 vault_state="initialized", freeze_authority=None):
         self.vault_owner = vault_owner
         self.mint_authority = mint_authority
+        self.vault_state = vault_state
+        self.freeze_authority = (mint_authority if freeze_authority is None
+                                 else freeze_authority)
         self.vault_mint = vault_mint
         self.vault_is_token = vault_is_token
         self.vault_amount = vault_amount
@@ -127,7 +131,7 @@ class FakeRPC:
                     if body["params"][0] == "Mint111":
                         parsed = {"info": {
                             "mintAuthority": outer.mint_authority,
-                            "freezeAuthority": outer.mint_authority,
+                            "freezeAuthority": outer.freeze_authority,
                             "supply": outer.supply_amount,
                             "decimals": outer.supply_decimals,
                             "isInitialized": True},
@@ -142,6 +146,7 @@ class FakeRPC:
                         parsed = {"info": {
                             "mint": outer.vault_mint,
                             "owner": outer.vault_owner,
+                            "state": outer.vault_state,
                             "tokenAmount": {
                                 "amount": outer.vault_amount,
                                 "decimals": outer.vault_decimals}},
@@ -856,6 +861,333 @@ class TestRound11Findings(unittest.TestCase):
         self.assertLess(up.index("for attempt in"), up.index("check-cluster.sh --with-transfer"))
         # Resume: a marker distinguishes a testnet-generated checkout.
         self.assertIn("testnet", up.lower().split("refusing: this checkout")[0][-2000:])
+
+
+class TestRound17Findings(unittest.TestCase):
+    # --- caps.py vault_ceiling u64 bound (A-F1/B-F2) ---
+    def test_caps_supply_above_u64_rejected(self):
+        r = run([sys.executable, os.path.join(ROOT, "bridge/deploy/caps.py"),
+                 "--planned-locked-supply", str(2**64)])
+        self.assertEqual(r.returncode, 1,
+                         f"supply above u64 max accepted: {r.stdout}")
+        self.assertNotIn("vault_ceiling", r.stdout)
+        self.assertNotIn("Traceback", r.stderr)
+
+    # --- reconcile frozen vault / freeze authority (A-F2) ---
+    def reconcile_args(self, rpc, *extra):
+        return run([sys.executable, os.path.join(ROOT, "ops/reconcile.py"),
+                    "--solana-rpc", rpc.url, "--machine-rpc", rpc.url,
+                    "--vault", "VaultAcct111", "--wrapped-mint", "Mint111"]
+                   + list(extra))
+
+    def test_reconcile_frozen_vault_fails(self):
+        rpc = FakeRPC(vault_state="frozen")
+        try:
+            r = self.reconcile_args(rpc)
+            self.assertEqual(r.returncode, 1,
+                             f"frozen vault reconciled OK: {r.stdout}")
+            self.assertIn("RECONCILE FAIL", r.stdout)
+        finally:
+            rpc.stop()
+
+    def test_reconcile_wrong_freeze_authority_fails(self):
+        # Mint authority matches the expected bridge PDA, but the
+        # freeze authority is a personal key: DEPLOY-BRIDGE step 3
+        # requires freeze authority = the bridge-authority PDA too.
+        rpc = FakeRPC(freeze_authority="AttackerKey999")
+        try:
+            r = self.reconcile_args(
+                rpc, "--expected-mint-authority", "BridgeAuthPDA111")
+            self.assertEqual(r.returncode, 1,
+                             f"non-bridge freeze authority passed: {r.stdout}")
+            self.assertIn("RECONCILE FAIL", r.stdout)
+        finally:
+            rpc.stop()
+
+    def test_reconcile_bridge_freeze_authority_ok(self):
+        rpc = FakeRPC()
+        try:
+            r = self.reconcile_args(
+                rpc, "--expected-mint-authority", "BridgeAuthPDA111")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("RECONCILE OK", r.stdout)
+        finally:
+            rpc.stop()
+
+    # --- check-cluster slot-advancing fails closed (A-F3/B-F4) ---
+    def test_check_cluster_slot_read_failure_is_not_ok(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        live = os.path.join(tmp, "livenet")
+        os.makedirs(live)
+        for f in ["check-cluster.sh", "validators.conf"]:
+            shutil.copy(os.path.join(ROOT, "livenet", f), live)
+        write(os.path.join(live, "genesis-info.env"),
+              "GENESIS_HASH=FakeGenesisHashXYZ\n"
+              "V1_IDENTITY=V1IDENTITY\nV2_IDENTITY=V2IDENTITY\n"
+              "V3_IDENTITY=V3IDENTITY\n")
+        keys = os.path.join(live, "keys")
+        os.makedirs(keys)
+        write(os.path.join(keys, "v1-identity.json"), "V1IDENTITY")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        state = os.path.join(tmp, "state")
+        os.makedirs(state)
+        # slot calls 1-3 are the per-validator probes; call 4 is the
+        # slot-advancing check's first read, which fails (wedged RPC).
+        write(os.path.join(bindir, "solana"), """#!/bin/bash
+STATE="${STUB_STATE:?}"
+cmd="$1"; shift
+case "$cmd" in
+  slot)
+    n=$(cat "$STATE/slot" 2>/dev/null || echo 0); n=$((n+1))
+    echo "$n" > "$STATE/slot"
+    if [ "$n" = "4" ]; then exit 1; fi
+    echo $((100 + n)) ;;
+  genesis-hash) echo "FakeGenesisHashXYZ" ;;
+  validators)
+    echo "Current Validators:"
+    echo "  V1IDENTITY  V1VOTE"
+    echo "  V2IDENTITY  V2VOTE"
+    echo "  V3IDENTITY  V3VOTE"
+    echo "Delinquent Validators:" ;;
+  *) echo "stub solana: unhandled $cmd" >&2; exit 1 ;;
+esac
+""", 0o755)
+        write(os.path.join(bindir, "solana-keygen"), STUB_KEYGEN, 0o755)
+        r = run(["./check-cluster.sh"], cwd=live,
+                env={"AGAVE_BIN": bindir, "STUB_STATE": state})
+        self.assertNotEqual(r.returncode, 0,
+                            f"skipped slot check reported OK: {r.stdout}")
+        self.assertNotIn("LIVENET OK", r.stdout)
+        self.assertIn("slot advancing", r.stdout)
+
+    # --- testnet/up.sh resume after partial steps (A-F4/B-F1) ---
+    def _up_tree(self, tmp):
+        os.makedirs(os.path.join(tmp, "testnet"))
+        shutil.copy(os.path.join(ROOT, "testnet/up.sh"),
+                    os.path.join(tmp, "testnet/up.sh"))
+        os.makedirs(os.path.join(tmp, "ops"))
+        write(os.path.join(tmp, "ops/check-host.sh"),
+              "#!/bin/bash\nexit 0\n", 0o755)
+        os.makedirs(os.path.join(tmp, "bin"))
+        write(os.path.join(tmp, "bin/agave-validator"),
+              "#!/bin/bash\nexit 0\n", 0o755)
+        write(os.path.join(tmp, "bin/solana"),
+              "#!/bin/bash\necho 100\n", 0o755)
+        live = os.path.join(tmp, "livenet")
+        os.makedirs(live)
+        for n in (1, 2, 3):
+            write(os.path.join(live, f"mememachine-validator-{n}.service"),
+                  "[Service]\nExecStart=/opt/mememachine/x\n")
+        write(os.path.join(live, "check-cluster.sh"),
+              "#!/bin/bash\necho PROOF-OK\nexit 0\n", 0o755)
+        stubbin = os.path.join(tmp, "stubbin")
+        os.makedirs(stubbin)
+        write(os.path.join(stubbin, "sudo"), """#!/bin/bash
+if [ "$1" = "tee" ]; then cat >/dev/null; fi
+exit 0
+""", 0o755)
+        return live, stubbin
+
+    def _up(self, tmp, stubbin):
+        return run(["./testnet/up.sh"], cwd=tmp, env={
+            "TESTNET": "1",
+            "PATH": stubbin + ":" + os.environ["PATH"]})
+
+    KEY_NAMES = ["v1-identity", "v1-vote", "v1-stake", "v2-identity",
+                 "v2-vote", "v2-stake", "v3-identity", "v3-vote",
+                 "v3-stake", "faucet", "treasury", "founder",
+                 "ecosystem", "community", "validator-rewards"]
+
+    def _keygen_stub(self, live, fail_after=None):
+        # The stub writes beside itself (its own dir is livenet/).
+        if fail_after is None:
+            names = " ".join(self.KEY_NAMES)
+            body = ('#!/bin/bash\nd="$(dirname "$0")"\nmkdir -p "$d/keys"\n'
+                    f'for n in {names}; do echo x > "$d/keys/$n.json"; done\n')
+        else:
+            some = " ".join(self.KEY_NAMES[:fail_after])
+            body = ('#!/bin/bash\nd="$(dirname "$0")"\nmkdir -p "$d/keys"\n'
+                    f'for n in {some}; do echo x > "$d/keys/$n.json"; done\n'
+                    'exit 1\n')
+        write(os.path.join(live, "generate-keys.sh"), body, 0o755)
+
+    def _genesis_stub(self, live, fail=False):
+        if fail:
+            body = ('#!/bin/bash\nd="$(dirname "$0")"\n'
+                    'mkdir -p "$d/ledger"\nexit 1\n')
+        else:
+            # Mirrors the real generate-genesis.sh: an existing
+            # ledger/ is refused without --force (which up.sh never
+            # passes), so a healthy re-run only succeeds if up.sh
+            # cleared the partial ledger first.
+            body = ('#!/bin/bash\nd="$(dirname "$0")"\n'
+                    'if [ -d "$d/ledger" ]; then\n'
+                    '  echo "ERROR: ledger already exists. Refusing to overwrite." >&2\n'
+                    '  exit 1\nfi\n'
+                    'mkdir -p "$d/ledger"\n'
+                    'echo "GENESIS_HASH=X" > "$d/genesis-info.env"\n')
+        write(os.path.join(live, "generate-genesis.sh"), body, 0o755)
+
+    def test_up_sh_resumes_after_partial_keygen(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        live, stubbin = self._up_tree(tmp)
+        self._keygen_stub(live, fail_after=3)
+        self._genesis_stub(live)
+        r1 = self._up(tmp, stubbin)
+        self.assertNotEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self._keygen_stub(live)
+        r2 = self._up(tmp, stubbin)
+        self.assertEqual(r2.returncode, 0,
+                         f"resume after partial keygen failed: "
+                         f"{r2.stdout}{r2.stderr}")
+        self.assertNotIn("REFUSING", r2.stdout + r2.stderr)
+        self.assertEqual(
+            len(os.listdir(os.path.join(live, "keys"))), 15)
+
+    def test_up_sh_resumes_after_partial_genesis(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        live, stubbin = self._up_tree(tmp)
+        self._keygen_stub(live)
+        self._genesis_stub(live, fail=True)
+        r1 = self._up(tmp, stubbin)
+        self.assertNotEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        self.assertTrue(os.path.isdir(os.path.join(live, "ledger")))
+        self._genesis_stub(live)
+        r2 = self._up(tmp, stubbin)
+        self.assertEqual(r2.returncode, 0,
+                         f"resume after partial genesis failed: "
+                         f"{r2.stdout}{r2.stderr}")
+
+    # --- livenet start-validator: arg validation + liveness (A-F5/A-F6/B-F6) ---
+    def _livenet_start_tree(self, tmp, validator_body):
+        live = os.path.join(tmp, "livenet")
+        os.makedirs(live)
+        shutil.copy(os.path.join(ROOT, "livenet/start-validator.sh"), live)
+        conf = os.path.join(live, "validators.conf")
+        shutil.copy(os.path.join(ROOT, "livenet/validators.conf"), conf)
+        c = open(conf).read().replace('V1_PUBLIC_IP=""',
+                                      'V1_PUBLIC_IP="203.0.113.7"')
+        write(conf, c)
+        write(os.path.join(live, "genesis-info.env"),
+              "GENESIS_HASH=FakeGenesisHashXYZ\nSHRED_VERSION=4242\n"
+              "V1_IDENTITY=V1IDENTITY\nV1_VOTE=V1VOTE\n"
+              "V2_IDENTITY=V2IDENTITY\nV2_VOTE=V2VOTE\n"
+              "V3_IDENTITY=V3IDENTITY\nV3_VOTE=V3VOTE\n")
+        keys = os.path.join(live, "keys")
+        os.makedirs(keys)
+        for n in (1, 2, 3):
+            write(os.path.join(keys, f"v{n}-identity.json"), f"V{n}IDENTITY")
+            write(os.path.join(keys, f"v{n}-vote.json"), f"V{n}VOTE")
+        led = os.path.join(live, "ledger")
+        os.makedirs(led)
+        write(os.path.join(led, "genesis.bin"), "genesis")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        write(os.path.join(bindir, "solana-keygen"), STUB_KEYGEN, 0o755)
+        write(os.path.join(bindir, "agave-validator"), validator_body, 0o755)
+        return live, bindir
+
+    def _start_validator(self, live, bindir, *args):
+        # The fd gate cannot pass on this VM (hard limit 4096); an
+        # exported ulimit function satisfies it, as in the debate
+        # reproduction.
+        cmd = ('ulimit() { if [ "$1" = "-Hn" ]; then echo unlimited; '
+               'else echo 4096; fi; }; export -f ulimit; '
+               'exec ./start-validator.sh ' + " ".join(args))
+        return run(["bash", "-c", cmd], cwd=live,
+                   env={"AGAVE_BIN": bindir})
+
+    def test_livenet_start_validator_unknown_arg_rejected(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        live, bindir = self._livenet_start_tree(
+            tmp, "#!/bin/bash\necho STUB-VALIDATOR-STARTED\n")
+        r = self._start_validator(live, bindir, "1", "--bogus")
+        self.assertEqual(r.returncode, 1,
+                         f"unknown argument accepted: {r.stdout}")
+        self.assertIn("Usage", r.stdout + r.stderr)
+        self.assertNotIn("STUB-VALIDATOR-STARTED", r.stdout)
+
+    def test_livenet_background_dead_validator_is_not_started(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        live, bindir = self._livenet_start_tree(
+            tmp, "#!/bin/bash\necho FATAL-BOOM >&2\nexit 1\n")
+        r = self._start_validator(live, bindir, "1", "--background")
+        self.assertNotEqual(r.returncode, 0,
+                            f"dead validator reported started: {r.stdout}")
+        self.assertIn("exited within 10 seconds", r.stdout + r.stderr)
+
+    # --- generate-genesis cleans up .primordial.yaml on failure (A-F7) ---
+    def test_genesis_failure_leaves_no_primordial_file(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        live = os.path.join(tmp, "livenet")
+        os.makedirs(live)
+        for f in ["generate-genesis.sh", "generate-keys.sh"]:
+            shutil.copy(os.path.join(ROOT, "livenet", f), live)
+        keys = os.path.join(live, "keys")
+        os.makedirs(keys)
+        for name in self.KEY_NAMES:
+            write(os.path.join(keys, name + ".json"), f"PK-{name}")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        write(os.path.join(bindir, "solana-keygen"), STUB_KEYGEN, 0o755)
+        write(os.path.join(bindir, "solana-genesis"),
+              "#!/bin/bash\nexit 1\n", 0o755)
+        write(os.path.join(bindir, "agave-ledger-tool"),
+              "#!/bin/bash\nexit 0\n", 0o755)
+        r = run(["./generate-genesis.sh"], cwd=live,
+                env={"AGAVE_BIN": bindir})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(
+            os.path.exists(os.path.join(live, ".primordial.yaml")),
+            "failed genesis build left .primordial.yaml behind")
+
+    # --- root start-validator truncated genesis re-seeded (B-F5) ---
+    def test_root_start_validator_reseeds_truncated_genesis(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        shutil.copy(os.path.join(ROOT, "start-validator.sh"), tmp)
+        os.makedirs(os.path.join(tmp, "ledger"))
+        write(os.path.join(tmp, "ledger/genesis.bin"), "genesis")
+        os.makedirs(os.path.join(tmp, "keys"))
+        for k in ["founder", "vote", "stake", "faucet"]:
+            write(os.path.join(tmp, "keys", f"{k}.json"), f"KEY-{k}")
+        os.makedirs(os.path.join(tmp, "bin"))
+        write(os.path.join(tmp, "bin/solana-test-validator"),
+              "#!/bin/bash\necho STUB-TEST-VALIDATOR\n", 0o755)
+        os.makedirs(os.path.join(tmp, "ledger-test"))
+        write(os.path.join(tmp, "ledger-test/genesis.bin"), "TRUNC")
+        r = run(["./start-validator.sh"], cwd=tmp)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(
+            open(os.path.join(tmp, "ledger-test/genesis.bin")).read(),
+            "genesis")
+
+    # --- systemd ledgers dir created before first start (B-F3) ---
+    def test_ledgers_dir_created_before_systemd_start(self):
+        up = open(os.path.join(ROOT, "testnet/up.sh")).read()
+        step5 = up.split('step "5/7')[1].split('step "6/7')[0]
+        self.assertIn("ledgers", step5)
+        self.assertLess(step5.index("mkdir"), step5.index("systemctl start"),
+                        "up.sh starts units before creating ledgers/")
+        doc = open(os.path.join(ROOT, "livenet/DEPLOY.md")).read()
+        self.assertLess(doc.index("install -d"), doc.index("enable --now"),
+                        "DEPLOY.md enables units before creating ledgers/")
+
+    # --- install.sh fresh-install verifies every binary (B-F7) ---
+    def test_install_verifying_block_checks_all_binaries(self):
+        src = open(os.path.join(ROOT, "install.sh")).read()
+        verifying = src.split('echo "Verifying..."')[1]
+        self.assertIn("for b in $NEEDED", verifying,
+                      "fresh-install verification does not version-check "
+                      "every needed binary")
+        self.assertIn("--version", verifying)
 
 
 if __name__ == "__main__":

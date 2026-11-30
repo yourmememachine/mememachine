@@ -79,7 +79,17 @@ done
 chmod +x bin/*
 
 echo "Verifying..."
-bin/solana --version
-bin/solana-test-validator --version 2>/dev/null | head -1 || true
+# Version-check EVERY needed binary on the fresh-install path too,
+# not only bin/solana: the skip path above refuses a mixed-version
+# bin/, and a fresh extraction that produced one wrong binary (a
+# partial mirror, a bad fallback extract) must fail here instead of
+# surfacing later inside generate-keys.sh or a validator start.
+for b in $NEEDED; do
+    if ! bin/$b --version 2>/dev/null | grep -q "${AGAVE_VERSION}"; then
+        echo "ERROR: bin/$b does not report version ${AGAVE_VERSION} after extraction." >&2
+        exit 1
+    fi
+    echo "  $b: $(bin/$b --version 2>/dev/null | head -1)"
+done
 echo "Agave ${AGAVE_VERSION} (commit ${AGAVE_COMMIT}) installed in ./bin/"
 echo "Binaries: $NEEDED"

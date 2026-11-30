@@ -36,7 +36,10 @@ solana-lock bridge-authority PDA that must own the vault) and
 must control the wrapped mint). Any supplied expectation that does
 not match fails the reconciliation; the deployed unit supplies all
 three, so a drained vault "replaced" by any other equal-balance
-token account cannot reconcile OK.
+token account cannot reconcile OK. The expected mint authority also
+binds the wrapped mint's freeze authority (deployment requires both
+on the same bridge-authority PDA), and a frozen vault account fails
+outright: its balance reads normally but no unlock can leave it.
 
 Run it every minute from cron/systemd once the bridge is deployed
 (see ops/mememachine-reconcile.timer). Until the bridge is deployed
@@ -70,6 +73,9 @@ def vault_account(url, account):
     Raises unless the account is a parsed SPL token account, so a
     wrong address (a wallet, a mint, an unrelated account) fails the
     reconciliation instead of silently comparing some other number.
+    A frozen vault also raises: its balance still reads normally,
+    but no unlock can ever leave it, so an "OK" would certify a
+    bridge whose exit path is dead.
     """
     result = rpc(
         url,
@@ -83,6 +89,10 @@ def vault_account(url, account):
     if data.get("program") != "spl-token" or data["parsed"].get("type") != "account":
         raise RuntimeError(f"vault is not an SPL token account: {account}")
     info = data["parsed"]["info"]
+    if info.get("state") != "initialized":
+        raise RuntimeError(
+            f"vault account state is {info.get('state')!r}, not "
+            "'initialized' (a frozen vault can never release an unlock)")
     amount = info["tokenAmount"]
     return (int(amount["amount"]), int(amount["decimals"]), info["mint"],
             info["owner"])
@@ -98,7 +108,14 @@ def mint_supply(url, mint):
 
 
 def mint_authority(url, mint):
-    """Return the wrapped mint's mint authority (None if revoked)."""
+    """Return the wrapped mint's (mint authority, freeze authority).
+
+    Either is None if revoked. DEPLOY-BRIDGE.md step 3 requires BOTH
+    to be the machine-bridge authority PDA: a personal freeze key can
+    freeze every holder's wrapped account (and the vault-side
+    equivalent), so the freeze authority is bound to the same
+    expected PDA as the mint authority.
+    """
     result = rpc(
         url,
         "getAccountInfo",
@@ -110,7 +127,8 @@ def mint_authority(url, mint):
     data = value["data"]
     if data.get("program") != "spl-token" or data["parsed"].get("type") != "mint":
         raise RuntimeError(f"wrapped mint is not an SPL mint: {mint}")
-    return data["parsed"]["info"].get("mintAuthority")
+    info = data["parsed"]["info"]
+    return info.get("mintAuthority"), info.get("freezeAuthority")
 
 
 def main():
@@ -132,8 +150,10 @@ def main():
             args.solana_rpc, args.vault)
         minted, mint_decimals = mint_supply(args.machine_rpc, args.wrapped_mint)
         authority = None
+        freeze_authority = None
         if args.expected_mint_authority:
-            authority = mint_authority(args.machine_rpc, args.wrapped_mint)
+            authority, freeze_authority = mint_authority(
+                args.machine_rpc, args.wrapped_mint)
     except Exception as e:  # RPC down is a reconciliation failure too.
         print(f"RECONCILE FAIL — could not read both chains: {e}")
         return 1
@@ -146,6 +166,8 @@ def main():
         ("source mint", args.expected_source_mint, source_mint),
         ("vault owner", args.expected_vault_owner, vault_owner),
         ("wrapped mint authority", args.expected_mint_authority, authority),
+        ("wrapped mint freeze authority", args.expected_mint_authority,
+         freeze_authority),
     ):
         if expected is not None and expected != actual:
             print(
