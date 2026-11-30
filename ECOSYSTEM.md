@@ -26,9 +26,9 @@ Repositories / locations:
 | Solana OS (browser interface) | Hosted browser artifact (slug `solana-os`), source at `~/workspace/ts-spaces/solana-os/index.html` — not a GitHub repo |
 
 Verified totals at this date (`make verify`, 2026-11-30, against
-commit `656cd28`): **830 passed, 0 failed** — bridge workspace 250,
+commit `612c284`): **843 passed, 0 failed** — bridge workspace 250,
 LaunchGuard 68, PQ Vault 17, registry export 11, RugCall 130, fork
-suite 66, resolver JS 114, app JS 174.
+suite 79, resolver JS 114, app JS 174.
 
 ---
 

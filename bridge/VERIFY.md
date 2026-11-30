@@ -16,11 +16,11 @@ the current state and supersedes their numbers.
   full local end-to-end drill and the 45-crossing volume drill);
   LaunchGuard **68 passed**, PQ vault **17 passed** and registry
   export **11 passed** (`programs/VERIFY.md`,
-  `programs/PQ-VERIFY.md`); fork suite 66 OK.
-  Full `make verify` 2026-11-30: **830 passed, 0 failed**.
-  This run verifies commit `656cd28` (the mint-side
-  KillSwitch gating and permanence test; tests
-  only, no program change, no SBF rebuild — the SBF
+  `programs/PQ-VERIFY.md`); fork suite 79 OK.
+  Full `make verify` 2026-11-30: **843 passed, 0 failed**.
+  This run verifies commit `612c284` (the code-review
+  debate round 17 ops/scripts fixes; no program change,
+  no SBF rebuild — the SBF
   pins below stand:
   solana_lock.so
   `381852c9…` 215,024 B, machine_bridge.so `f66454d5…`
