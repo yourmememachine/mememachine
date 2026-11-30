@@ -1,12 +1,14 @@
 # Machine — Status: PROVEN vs NEXT
 
-Verified 2026-11-29 by a full local `make verify` run
-(bridge workspace 249 passed, LaunchGuard 68 passed, PQ vault
+Verified 2026-11-30 by a full local `make verify` run
+(bridge workspace 250 passed, LaunchGuard 68 passed, PQ vault
 17 passed, registry export 11 passed, RugCall 130 passed, fork
 suite 66 OK, resolver JS suite 114 passed, app JS suite 174
-passed — total 829, 0 failed)
-run on 2026-11-29 against
-commit `0f6edd1` (the proof-bundle plus-prefixed hex fix, see P61). The previous pin, `71699d0`, was the
+passed — total 830, 0 failed)
+run on 2026-11-30 against
+commit `656cd28` (the mint-side KillSwitch gating and permanence
+test, see P62). The previous pin, `0f6edd1`, was the
+proof-bundle plus-prefixed hex fix (see P61); `71699d0` was the
 lock-side SetCap gating, validation and live-effect test (see P60); `d67e868` was the
 mint-side SetCap gating, validation and live-effect test (see P59); `fa03117` was the
 relayer debate-round hardening,
@@ -145,6 +147,7 @@ cd bridge && cargo build --release && cargo test --release
 | P60 | Lock-side SetCap gating, validation and live effect pinned (added 2026-11-29, commit `71699d0`) | The mint side pinned `SetCap` on 2026-11-28 (P59); the lock side — the program that releases locked reserves — had no test for the same instruction. New test `set_cap_requires_admin_multisig_validates_and_takes_effect` in `solana-lock` pins the identical governance shape on the release side: one admin is below the 2-of-3 threshold (Unauthorized); two relayers cannot set caps (Unauthorized); degenerate values are rejected even with a full admin quorum (zero per-tx cap, zero daily cap, daily cap below the per-tx cap — all InvalidAmount); the failed attempts leave the caps untouched (a 10,000 unlock still passes under the original caps, which the proposed 8,000 cap would have refused); and a valid 2-of-3 change to 8,000 / 20,000 binds the very next unlock on both caps (10,000 refused over the new per-tx cap, 8,000 unlocks, and the new daily cap refuses the unlock that would cross it). A 1,500,000 deposit keeps the dynamic caps above every amount used, so only the absolute caps SetCap controls can bind. The handler was correct — the gap was coverage of a governance path, now closed on both sides. Tests only: no program change, no SBF rebuild, no audit-scope change. Bridge workspace **248 passed, 0 failed**; repo total **828**. Local only — see N3. |
 
 | P61 | Code-review debate round 16 — scope 4, third rotation: bridge-common + proof-bundle (added 2026-11-29, commit `0f6edd1`) | Two independent reviewers audited `bridge/crates/bridge-common` + `bridge/crates/proof-bundle` cold (A: 1 finding, B: 0), debated finding-by-finding — B conceded A-F1 in full, no finding killed, no deadlock. **Low (A-F1):** proof-bundle `hex_decode_32` decoded pairs with `u8::from_str_radix`, which accepts a leading `+`, so a `+X` pair decoded like `0X` and a non-hex `message_hash` / `receipt.message_hash` verified as VALID — encoding malleability only (decoded bytes still had to equal the recomputed hash; no forgery or quorum bypass), but a breach of the documented hex-only / InvalidEncoding contract in the strict verifier. Reproduced failing-first end-to-end; the decoder now uses checked nibble arithmetic, mirroring the relayer audit log. 1 new regression test. Off-chain tooling only: no program change, no SBF rebuild. Bridge workspace **249 passed, 0 failed** (proof bundle 29); repo total **829**. Local only — see N3. |
+| P62 | Mint-side KillSwitch gating and permanence pinned (added 2026-11-30, commit `656cd28`) | The `KillSwitch` instruction — the bridge's one irreversible governance action, permanently disabling minting while burns (the exit path) stay open — had only a happy-path test: two admins engage it, minting stops, burns work. Its gating and its permanence were claimed by the test's name but never pinned against the authorities that must not hold it or the instruction that could plausibly revive minting. New test `kill_switch_requires_admin_multisig_and_survives_unpause` in `machine-bridge` pins: one admin is below the 2-of-3 threshold (Unauthorized); two relayers cannot kill (Unauthorized — relayers may pause, a reversible act, but killing is governance and stays with the admin multisig); the failed attempts leave minting untouched (a further mint succeeds); a valid 2-of-3 kill engages (mint refused with BridgeKilled); and a full pause → admin-unpause cycle afterwards — each step with its proper authority — still leaves minting dead, because `killed` and `paused` are separate flags and nothing clears `killed`; the burn exit path stays open after the whole sequence. The handler was correct — the gap was coverage of the last unpinned governance path, now closed. Tests only: no program change, no SBF rebuild, no audit-scope change. Bridge workspace **250 passed, 0 failed**; repo total **830**. Verification note: the first two full `make verify` runs of the day failed one pre-existing, untouched test (`rotation_while_paused_takes_effect_without_unpausing` in `solana-lock`, final unlock refused BridgePaused under parallel load); the test passed standalone, its suite passed standalone, and the third full run was green end to end — the same load-dependent flake family recorded on 2026-11-28. Local only — see N3. |
 
 ## NEXT
 
