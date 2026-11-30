@@ -644,6 +644,145 @@ async fn kill_switch_is_permanent_and_burns_stay_open() {
 }
 
 #[tokio::test]
+async fn kill_switch_requires_admin_multisig_and_survives_unpause() {
+    // The kill switch is the one irreversible governance action in
+    // the bridge, and the existing kill test pins only its happy
+    // path (two admins engage it; minting stops; burns stay open).
+    // An irreversible switch needs its gating and its permanence
+    // pinned just as hard: who cannot engage it, that a failed
+    // attempt changes nothing, and that no later instruction —
+    // above all Unpause, the one that revives a paused bridge —
+    // can bring minting back. Pins: one admin is below the 2-of-3
+    // threshold (Unauthorized); two relayers cannot kill (they may
+    // pause, but pausing is reversible and killing is not —
+    // governance stays with the admin multisig); the failed
+    // attempts leave minting untouched; a valid 2-of-3 kill then
+    // engages; and a full pause → admin-unpause cycle afterwards
+    // still leaves minting dead (BridgeKilled), while the burn
+    // exit path stays open throughout.
+    let mut env = setup(100_000, 500_000).await;
+    let program_id = program_id();
+    let (config_pda, _) = config_pda(&program_id);
+
+    fn admin_ix(
+        program_id: Pubkey,
+        config: Pubkey,
+        signer_pubs: &[Pubkey],
+        ix_data: &MachineInstruction,
+    ) -> Instruction {
+        let mut metas = vec![AccountMeta::new(config, false)];
+        for p in signer_pubs {
+            metas.push(AccountMeta::new_readonly(*p, true));
+        }
+        Instruction::new_with_borsh(program_id, ix_data, metas)
+    }
+    async fn send_signed(
+        env: &mut Env,
+        ix: Instruction,
+        admin_idx: &[usize],
+        relayer_idx: &[usize],
+    ) -> Result<(), solana_program_test::BanksClientError> {
+        let blockhash = env
+            .context
+            .banks_client
+            .get_latest_blockhash()
+            .await
+            .unwrap();
+        let mut all: Vec<&Keypair> = vec![&env.context.payer];
+        for &i in admin_idx {
+            all.push(&env.admins[i]);
+        }
+        for &i in relayer_idx {
+            all.push(&env.relayers[i]);
+        }
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&env.context.payer.pubkey()),
+            &all,
+            blockhash,
+        );
+        env.context.banks_client.process_transaction(tx).await
+    }
+    let admin_pubs: Vec<Pubkey> = env.admins.iter().map(|k| k.pubkey()).collect();
+    let relayer_pubs: Vec<Pubkey> = env.relayers.iter().map(|k| k.pubkey()).collect();
+
+    // Something to burn later, whatever happens to minting.
+    let msg = test_message(1, 50_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_mint(&mut env, msg, sigs).await.unwrap();
+
+    // One admin is below the 2-of-3 threshold.
+    let ix = admin_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..1],
+        &MachineInstruction::KillSwitch,
+    );
+    let result = send_signed(&mut env, ix, &[0], &[]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // Relayers operate the bridge; they do not hold its kill switch.
+    let ix = admin_ix(
+        program_id,
+        config_pda,
+        &relayer_pubs[..2],
+        &MachineInstruction::KillSwitch,
+    );
+    let result = send_signed(&mut env, ix, &[], &[0, 1]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // Neither failed attempt engaged anything: minting still works.
+    let msg = test_message(2, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_mint(&mut env, msg, sigs).await.unwrap();
+
+    // A valid 2-of-3 admin kill engages.
+    let ix = admin_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..2],
+        &MachineInstruction::KillSwitch,
+    );
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+
+    let msg = test_message(3, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    let result = send_mint(&mut env, msg, sigs).await;
+    assert_custom_error(result, BridgeError::BridgeKilled);
+
+    // The revival attempt: a full pause → unpause cycle, each step
+    // with its proper authority. Unpause revives a paused bridge;
+    // it must not revive a killed one — the flags are separate and
+    // nothing clears `killed`.
+    let ix = admin_ix(
+        program_id,
+        config_pda,
+        &relayer_pubs[..2],
+        &MachineInstruction::Pause,
+    );
+    send_signed(&mut env, ix, &[], &[0, 1]).await.unwrap();
+    let ix = admin_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..2],
+        &MachineInstruction::Unpause,
+    );
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+
+    let msg = test_message(3, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    let result = send_mint(&mut env, msg, sigs).await;
+    assert_custom_error(result, BridgeError::BridgeKilled);
+
+    // The exit path is still open after the whole sequence.
+    send_burn(&mut env, 1, 20_000).await.unwrap();
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.recipient_token_account).await,
+        40_000
+    );
+}
+
+#[tokio::test]
 async fn admin_signatures_cannot_mint() {
     // There is no admin mint instruction. An attestation "signed" by
     // admins instead of relayers must fail as unknown relayers.
