@@ -10,8 +10,8 @@ The sections below are the dated verification log; this summary is
 the current state and supersedes their numbers.
 
 - **Tests:** bridge workspace **252 passed, 0 failed** (50
-  bridge-common unit + 4 cap-accounting property tests + 38 machine-bridge
-  + 36 solana-lock (35 + 1 precompile-cost) + 78 relayer + 29 proof bundle + 15 receipt
+  bridge-common unit + 4 cap-accounting property tests + 39 machine-bridge
+  + 37 solana-lock (36 + 1 precompile-cost) + 78 relayer + 29 proof bundle + 15 receipt
   indexer, including the
   full local end-to-end drill and the 45-crossing volume drill);
   LaunchGuard **68 passed**, PQ vault **17 passed** and registry
@@ -23,8 +23,8 @@ the current state and supersedes their numbers.
   change, no SBF rebuild — the SBF
   pins below stand:
   solana_lock.so
-  `381852c9…` 215,024 B, machine_bridge.so `f66454d5…`
-  215,864 B).
+  `381852c9…` (215,024 B), machine_bridge.so `f66454d5…`
+  (215,864 B).
 - **PQ Vault (2026-11-19, commit `8ca345c`):** new native
   program in the `programs/` workspace (not a bridge component):
   a cold-storage vault authorized by WOTS+ one-time signatures

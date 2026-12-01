@@ -566,12 +566,12 @@ localnet only, undeployed, and in the audit scope for its own use
 ### 8.1 Testing
 
 All figures from the latest full verification (`make verify`, run
-2026-11-30; totals pinned against commit `7ed5b09` in `STATUS.md`
+2026-12-01; totals pinned against commit `7ed5b09` in `STATUS.md`
 and re-run green the same day; re-runnable by anyone):
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Bridge workspace | 250 passing | bridge-common (54), machine-bridge (38), solana-lock (36, incl. precompile-cost), relayer (78), proof bundle (29), receipt indexer (15) |
+| Bridge workspace | 252 passing | bridge-common (54), machine-bridge (39), solana-lock (37, incl. precompile-cost), relayer (78), proof bundle (29), receipt indexer (15) |
 | Programs workspace | 226 passing | LaunchGuard (68), PQ vault (17), registry export (11), RugCall (130) |
 | Fork suite | 79 checks OK | genesis, patches, chain bring-up, ops/deploy script behaviour |
 | RugCall JS suites | 288 passing | resolver (114), app (174) |

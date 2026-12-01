@@ -131,7 +131,7 @@ It does **not** prove:
 
 `cargo test --release -p proof-bundle` (bridge workspace):
 
-- **Library (22 tests):** a valid 3-of-5 and 5-of-5 bundle verify;
+- **Library (25 tests):** a valid 3-of-5 and 5-of-5 bundle verify;
   the JSON round-trip verifies; and the tamper matrix — amount
   flipped in the message, in the receipt, in both, and in both
   plus the hash fields (rejected in turn on receipt mismatch,

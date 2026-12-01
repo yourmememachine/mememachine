@@ -85,13 +85,13 @@ cargo test --release
   expired attestation, wrong version, daily-cap window reset, per-tx cap,
   admin threshold, pause authority, kill-switch semantics, config
   serialization round-trip.
-- **machine-bridge integration tests** (37, program-test with the real SPL
+- **machine-bridge integration tests** (39, program-test with the real SPL
   token program): valid 3-of-5 claim mints real tokens, replay of a used
   nonce fails, 2-of-5 fails, over per-tx cap fails, over daily cap fails,
   paused bridge rejects mints (and relayers cannot unpause), kill-switch
   is permanent while burns stay open, admin signatures cannot mint,
   burn records the event and rejects replay.
-- **solana-lock integration tests** (34, plus 1 precompile-cost test, program-test with the real SPL
+- **solana-lock integration tests** (36, plus 1 precompile-cost test, program-test with the real SPL
   token program): deposit locks tokens in the vault, same-nonce deposit
   fails, deposit over the vault ceiling fails, unlock with a valid 3-of-5
   burn attestation releases tokens, unlock replay fails, 2-of-5 fails,
