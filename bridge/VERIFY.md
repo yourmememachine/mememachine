@@ -9,7 +9,7 @@ directory.
 The sections below are the dated verification log; this summary is
 the current state and supersedes their numbers.
 
-- **Tests:** bridge workspace **250 passed, 0 failed** (50
+- **Tests:** bridge workspace **252 passed, 0 failed** (50
   bridge-common unit + 4 cap-accounting property tests + 38 machine-bridge
   + 36 solana-lock (35 + 1 precompile-cost) + 78 relayer + 29 proof bundle + 15 receipt
   indexer, including the
@@ -17,10 +17,10 @@ the current state and supersedes their numbers.
   LaunchGuard **68 passed**, PQ vault **17 passed** and registry
   export **11 passed** (`programs/VERIFY.md`,
   `programs/PQ-VERIFY.md`); fork suite 79 OK.
-  Full `make verify` 2026-11-30: **843 passed, 0 failed**.
-  This run verifies commit `612c284` (the code-review
-  debate round 17 ops/scripts fixes; no program change,
-  no SBF rebuild — the SBF
+  Full `make verify` 2026-12-01: **845 passed, 0 failed**.
+  This run verifies commit `7ed5b09` (the pause-threshold
+  tests on both bridge programs; tests only, no program
+  change, no SBF rebuild — the SBF
   pins below stand:
   solana_lock.so
   `381852c9…` 215,024 B, machine_bridge.so `f66454d5…`
