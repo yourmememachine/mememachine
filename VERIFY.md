@@ -69,7 +69,7 @@ while iterating; run the full `make verify` before opening a PR.
 ## 4. Expected totals
 
 At the time this walkthrough was written and tested end to end
-(2026-11-22, from a fresh clone of commit `b98b5d0`; totals updated 2026-12-01 for commit `7ed5b09`), a green run
+(2026-11-22, from a fresh clone of commit `b98b5d0`; totals updated 2026-12-01 for commit `257e562`), a green run
 reported **845 passed, 0 failed**:
 
 - bridge workspace 252

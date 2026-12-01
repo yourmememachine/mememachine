@@ -7,6 +7,19 @@ or the audit surface, it gets a line here in the same commit or
 the next one. Routine docs and test-count syncs are omitted unless
 they record a security finding.
 
+- **2026-12-01 — `257e562`** Code-review debate round 18
+  (scope 6, third rotation: whole-repo consistency;
+  two reviewers, debate reconciled, no finding killed).
+  The public status page presented the superseded
+  2026-11-18 bridge SBF builds as current; the root cause
+  was the current pin in bridge/VERIFY.md writing sizes in
+  a form the status generator does not parse, so it fell
+  through to the older record. Pin format corrected and
+  the page regenerated with the current builds. Stale
+  per-crate test counts in nine doc surfaces corrected to
+  the measured 252 / 845. Docs only; no program change,
+  no SBF rebuild. Localnet only; not deployed.
+
 - **2026-11-29 — `0f6edd1`** Code-review debate round 16
   (scope 4, third rotation: bridge-common + proof-bundle;
   two reviewers, debate reconciled, B conceded the sole

@@ -566,7 +566,7 @@ localnet only, undeployed, and in the audit scope for its own use
 ### 8.1 Testing
 
 All figures from the latest full verification (`make verify`, run
-2026-12-01; totals pinned against commit `7ed5b09` in `STATUS.md`
+2026-12-01; totals pinned against commit `257e562` in `STATUS.md`
 and re-run green the same day; re-runnable by anyone):
 
 | Suite | Tests | Covers |

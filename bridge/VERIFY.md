@@ -18,7 +18,8 @@ the current state and supersedes their numbers.
   export **11 passed** (`programs/VERIFY.md`,
   `programs/PQ-VERIFY.md`); fork suite 79 OK.
   Full `make verify` 2026-12-01: **845 passed, 0 failed**.
-  This run verifies commit `7ed5b09` (the pause-threshold
+  This run verifies commit `257e562` (docs only; the code
+  verified is that of `7ed5b09`, the pause-threshold
   tests on both bridge programs; tests only, no program
   change, no SBF rebuild — the SBF
   pins below stand:

@@ -6,7 +6,7 @@ in one place, and so the scope is fixed in public before the
 engagement — an audit with a quietly narrowed scope is worse than
 none, because it looks like assurance.
 
-Last verified commit: `7ed5b09` (2026-12-01; `make verify` green —
+Last verified commit: `257e562` (2026-12-01; `make verify` green —
 bridge workspace 252 passed, LaunchGuard 68 passed, PQ vault 17
 passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 845). The pin is refreshed after every full verification run;
 STATUS.md and BRIDGE.md carry the same pin.
