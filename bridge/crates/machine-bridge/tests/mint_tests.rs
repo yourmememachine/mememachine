@@ -783,6 +783,126 @@ async fn kill_switch_requires_admin_multisig_and_survives_unpause() {
 }
 
 #[tokio::test]
+async fn pause_requires_two_signers_and_admins_can_pause() {
+    // Pause is the bridge's emergency brake, and BRIDGE.md 4.3
+    // gives it a dual threshold: 2-of-3 admins OR any 2 of 5
+    // relayers. Every existing pause test uses the relayer pair
+    // only, so neither threshold edge was pinned: a single signer
+    // from either set must not be able to halt the bridge alone
+    // (one compromised or panicked key stopping all crossings is
+    // its own incident), and the admin path — the one governance
+    // would actually use if the relayer set itself were the
+    // problem — must work. Pins: 1 relayer fails (Unauthorized);
+    // 1 admin fails (Unauthorized); the failed attempts leave the
+    // bridge unpaused (a mint still succeeds); 2 admins pause;
+    // minting is refused while paused (BridgePaused); 2 admins
+    // unpause and minting resumes.
+    let mut env = setup(100_000, 500_000).await;
+    let program_id = program_id();
+    let (config_pda, _) = config_pda(&program_id);
+
+    fn pause_ix(
+        program_id: Pubkey,
+        config: Pubkey,
+        signer_pubs: &[Pubkey],
+        ix_data: &MachineInstruction,
+    ) -> Instruction {
+        let mut metas = vec![AccountMeta::new(config, false)];
+        for p in signer_pubs {
+            metas.push(AccountMeta::new_readonly(*p, true));
+        }
+        Instruction::new_with_borsh(program_id, ix_data, metas)
+    }
+    async fn send_signed(
+        env: &mut Env,
+        ix: Instruction,
+        admin_idx: &[usize],
+        relayer_idx: &[usize],
+    ) -> Result<(), solana_program_test::BanksClientError> {
+        let blockhash = env
+            .context
+            .banks_client
+            .get_latest_blockhash()
+            .await
+            .unwrap();
+        let mut all: Vec<&Keypair> = vec![&env.context.payer];
+        for &i in admin_idx {
+            all.push(&env.admins[i]);
+        }
+        for &i in relayer_idx {
+            all.push(&env.relayers[i]);
+        }
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&env.context.payer.pubkey()),
+            &all,
+            blockhash,
+        );
+        env.context.banks_client.process_transaction(tx).await
+    }
+    let admin_pubs: Vec<Pubkey> = env.admins.iter().map(|k| k.pubkey()).collect();
+    let relayer_pubs: Vec<Pubkey> = env.relayers.iter().map(|k| k.pubkey()).collect();
+
+    // One relayer is below the 2-of-5 pause threshold.
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &relayer_pubs[..1],
+        &MachineInstruction::Pause,
+    );
+    let result = send_signed(&mut env, ix, &[], &[0]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // One admin is below the 2-of-3 pause threshold.
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..1],
+        &MachineInstruction::Pause,
+    );
+    let result = send_signed(&mut env, ix, &[0], &[]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // Neither failed attempt paused anything: minting still works.
+    let msg = test_message(1, 50_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_mint(&mut env, msg, sigs).await.unwrap();
+
+    // Two admins can pause — the governance path, not just the
+    // relayer path every other pause test uses.
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..2],
+        &MachineInstruction::Pause,
+    );
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+
+    let msg = test_message(2, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    let result = send_mint(&mut env, msg, sigs).await;
+    assert_custom_error(result, BridgeError::BridgePaused);
+
+    // Two admins unpause; the refused mint now succeeds (its nonce
+    // was not consumed by the paused attempt).
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..2],
+        &MachineInstruction::Unpause,
+    );
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+
+    let msg = test_message(2, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_mint(&mut env, msg, sigs).await.unwrap();
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.recipient_token_account).await,
+        60_000
+    );
+}
+
+#[tokio::test]
 async fn admin_signatures_cannot_mint() {
     // There is no admin mint instruction. An attestation "signed" by
     // admins instead of relayers must fail as unknown relayers.

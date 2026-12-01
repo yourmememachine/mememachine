@@ -1084,6 +1084,107 @@ async fn admin_signatures_cannot_unlock() {
 }
 
 #[tokio::test]
+async fn pause_requires_two_signers_and_admins_can_pause() {
+    // Pause is the bridge's emergency brake, and BRIDGE.md 4.3
+    // gives it a dual threshold: 2-of-3 admins OR any 2 of 5
+    // relayers. Every existing pause test on this side uses the
+    // relayer pair only, so neither threshold edge was pinned: a
+    // single signer from either set must not be able to halt the
+    // bridge alone (one compromised or panicked key stopping all
+    // crossings is its own incident), and the admin path — the
+    // one governance would actually use if the relayer set itself
+    // were the problem — must work. Pins: 1 relayer fails
+    // (Unauthorized); 1 admin fails (Unauthorized); the failed
+    // attempts leave the bridge unpaused (a deposit still
+    // succeeds); 2 admins pause; both deposits and unlocks are
+    // refused while paused (BridgePaused); 2 admins unpause and
+    // deposits resume.
+    let mut env = setup(100_000, 500_000, 2_000_000).await;
+    send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
+        .await
+        .unwrap();
+    let program_id = program_id();
+    let (config_pda, _) = config_pda(&program_id);
+
+    fn pause_ix(
+        program_id: Pubkey,
+        config: Pubkey,
+        signer_pubs: &[Pubkey],
+        ix_data: &LockInstruction,
+    ) -> Instruction {
+        let mut metas = vec![AccountMeta::new(config, false)];
+        for p in signer_pubs {
+            metas.push(AccountMeta::new_readonly(*p, true));
+        }
+        Instruction::new_with_borsh(program_id, ix_data, metas)
+    }
+    async fn send_signed(
+        env: &mut Env,
+        ix: Instruction,
+        admin_idx: &[usize],
+        relayer_idx: &[usize],
+    ) -> Result<(), solana_program_test::BanksClientError> {
+        let blockhash = env
+            .context
+            .banks_client
+            .get_latest_blockhash()
+            .await
+            .unwrap();
+        let mut all: Vec<&Keypair> = vec![&env.context.payer];
+        for &i in admin_idx {
+            all.push(&env.admins[i]);
+        }
+        for &i in relayer_idx {
+            all.push(&env.relayers[i]);
+        }
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&env.context.payer.pubkey()),
+            &all,
+            blockhash,
+        );
+        env.context.banks_client.process_transaction(tx).await
+    }
+    let admin_pubs: Vec<Pubkey> = env.admins.iter().map(|k| k.pubkey()).collect();
+    let relayer_pubs: Vec<Pubkey> = env.relayers.iter().map(|k| k.pubkey()).collect();
+
+    // One relayer is below the 2-of-5 pause threshold.
+    let ix = pause_ix(program_id, config_pda, &relayer_pubs[..1], &LockInstruction::Pause);
+    let result = send_signed(&mut env, ix, &[], &[0]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // One admin is below the 2-of-3 pause threshold.
+    let ix = pause_ix(program_id, config_pda, &admin_pubs[..1], &LockInstruction::Pause);
+    let result = send_signed(&mut env, ix, &[0], &[]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // Neither failed attempt paused anything: a deposit still works.
+    send_deposit(&mut env, 10_000, Pubkey::new_unique(), 2)
+        .await
+        .unwrap();
+
+    // Two admins can pause — the governance path, not just the
+    // relayer path every other pause test uses.
+    let ix = pause_ix(program_id, config_pda, &admin_pubs[..2], &LockInstruction::Pause);
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+
+    let result = send_deposit(&mut env, 10_000, Pubkey::new_unique(), 3).await;
+    assert_custom_error(result, BridgeError::BridgePaused);
+    let msg = burn_message(1, 10_000, env.user.pubkey(), env.source_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    let result = send_unlock(&mut env, msg, sigs).await;
+    assert_custom_error(result, BridgeError::BridgePaused);
+
+    // Two admins unpause; deposits resume.
+    let ix = pause_ix(program_id, config_pda, &admin_pubs[..2], &LockInstruction::Unpause);
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+    send_deposit(&mut env, 10_000, Pubkey::new_unique(), 3)
+        .await
+        .unwrap();
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 70_000);
+}
+
+#[tokio::test]
 async fn pause_blocks_deposit_and_unlock() {
     let mut env = setup(100_000, 500_000, 2_000_000).await;
     send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
