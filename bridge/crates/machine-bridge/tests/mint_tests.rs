@@ -2350,3 +2350,123 @@ async fn debate_r2_burn_to_default_destination_fails() {
         50_000
     );
 }
+
+#[tokio::test]
+async fn unpause_requires_two_admins() {
+    // Unpause is the revival path, and BRIDGE.md 4.3 makes it
+    // admin-multisig only: verify_admins with the 2-of-3 threshold,
+    // no relayer path at all. Existing tests pin that a relayer
+    // pair cannot unpause and that 2 admins can — but the threshold
+    // edge itself was never attempted: a single admin (one
+    // compromised or impatient key reviving the bridge alone, and
+    // with it the tightened-cap recovery window on the lock side)
+    // must fail, and padding the signer set with a relayer must
+    // not help, because pause's dual threshold does not carry over
+    // to unpause. Pins: pause by 2 relayers; 1 admin unpause fails
+    // (Unauthorized); 1 admin + 1 relayer unpause fails
+    // (Unauthorized); the bridge is still paused afterwards (a mint
+    // is refused with BridgePaused and its nonce is not consumed);
+    // 2 admins unpause and the refused mint succeeds.
+    let mut env = setup(100_000, 500_000).await;
+    let program_id = program_id();
+    let (config_pda, _) = config_pda(&program_id);
+
+    fn pause_ix(
+        program_id: Pubkey,
+        config: Pubkey,
+        signer_pubs: &[Pubkey],
+        ix_data: &MachineInstruction,
+    ) -> Instruction {
+        let mut metas = vec![AccountMeta::new(config, false)];
+        for p in signer_pubs {
+            metas.push(AccountMeta::new_readonly(*p, true));
+        }
+        Instruction::new_with_borsh(program_id, ix_data, metas)
+    }
+    async fn send_signed(
+        env: &mut Env,
+        ix: Instruction,
+        admin_idx: &[usize],
+        relayer_idx: &[usize],
+    ) -> Result<(), solana_program_test::BanksClientError> {
+        let blockhash = env
+            .context
+            .banks_client
+            .get_latest_blockhash()
+            .await
+            .unwrap();
+        let mut all: Vec<&Keypair> = vec![&env.context.payer];
+        for &i in admin_idx {
+            all.push(&env.admins[i]);
+        }
+        for &i in relayer_idx {
+            all.push(&env.relayers[i]);
+        }
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&env.context.payer.pubkey()),
+            &all,
+            blockhash,
+        );
+        env.context.banks_client.process_transaction(tx).await
+    }
+    let admin_pubs: Vec<Pubkey> = env.admins.iter().map(|k| k.pubkey()).collect();
+    let relayer_pubs: Vec<Pubkey> = env.relayers.iter().map(|k| k.pubkey()).collect();
+
+    // Pause with 2 relayers — the fast emergency path.
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &relayer_pubs[..2],
+        &MachineInstruction::Pause,
+    );
+    send_signed(&mut env, ix, &[], &[0, 1]).await.unwrap();
+
+    // One admin is below the 2-of-3 unpause threshold.
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..1],
+        &MachineInstruction::Unpause,
+    );
+    let result = send_signed(&mut env, ix, &[0], &[]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // One admin plus one relayer still fails: unpause counts
+    // admins only, so a relayer signature adds nothing here even
+    // though the same pair could have paused.
+    let mut mixed_pubs = admin_pubs[..1].to_vec();
+    mixed_pubs.push(relayer_pubs[0]);
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &mixed_pubs,
+        &MachineInstruction::Unpause,
+    );
+    let result = send_signed(&mut env, ix, &[0], &[0]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // Both failed attempts left the bridge paused: a mint is
+    // refused and its nonce is not consumed.
+    let msg = test_message(1, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    let result = send_mint(&mut env, msg, sigs).await;
+    assert_custom_error(result, BridgeError::BridgePaused);
+
+    // Two admins unpause; the refused mint now succeeds.
+    let ix = pause_ix(
+        program_id,
+        config_pda,
+        &admin_pubs[..2],
+        &MachineInstruction::Unpause,
+    );
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+
+    let msg = test_message(1, 10_000, env.recipient.pubkey(), env.wrapped_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_mint(&mut env, msg, sigs).await.unwrap();
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.recipient_token_account).await,
+        10_000
+    );
+}

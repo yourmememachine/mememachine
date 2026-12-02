@@ -2374,3 +2374,112 @@ async fn debate_r3_initialize_rejects_mismatched_mint_account() {
     let result = context.banks_client.process_transaction(tx).await;
     assert_custom_error(result, BridgeError::InvalidAccountData);
 }
+
+#[tokio::test]
+async fn unpause_requires_two_admins() {
+    // Unpause is the revival path, and BRIDGE.md 4.3 makes it
+    // admin-multisig only: verify_admins with the 2-of-3 threshold,
+    // no relayer path at all. Existing tests pin that a relayer
+    // pair cannot unpause and that 2 admins can — but the threshold
+    // edge itself was never attempted: a single admin (one
+    // compromised or impatient key reviving the bridge alone) must
+    // fail, and padding the signer set with a relayer must not
+    // help, because pause's dual threshold does not carry over to
+    // unpause. On this side a failed unpause must also leave the
+    // config untouched — in particular it must not start the
+    // tightened-cap recovery window, which only a real unpause
+    // sets. Pins: pause by 2 relayers; 1 admin unpause fails
+    // (Unauthorized); 1 admin + 1 relayer unpause fails
+    // (Unauthorized); tightened_until_slot is still 0 and a deposit
+    // is still refused (BridgePaused); 2 admins unpause and
+    // deposits resume.
+    let mut env = setup(100_000, 500_000, 2_000_000).await;
+    send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
+        .await
+        .unwrap();
+    let program_id = program_id();
+    let (config_pda, _) = config_pda(&program_id);
+
+    fn pause_ix(
+        program_id: Pubkey,
+        config: Pubkey,
+        signer_pubs: &[Pubkey],
+        ix_data: &LockInstruction,
+    ) -> Instruction {
+        let mut metas = vec![AccountMeta::new(config, false)];
+        for p in signer_pubs {
+            metas.push(AccountMeta::new_readonly(*p, true));
+        }
+        Instruction::new_with_borsh(program_id, ix_data, metas)
+    }
+    async fn send_signed(
+        env: &mut Env,
+        ix: Instruction,
+        admin_idx: &[usize],
+        relayer_idx: &[usize],
+    ) -> Result<(), solana_program_test::BanksClientError> {
+        let blockhash = env
+            .context
+            .banks_client
+            .get_latest_blockhash()
+            .await
+            .unwrap();
+        let mut all: Vec<&Keypair> = vec![&env.context.payer];
+        for &i in admin_idx {
+            all.push(&env.admins[i]);
+        }
+        for &i in relayer_idx {
+            all.push(&env.relayers[i]);
+        }
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&env.context.payer.pubkey()),
+            &all,
+            blockhash,
+        );
+        env.context.banks_client.process_transaction(tx).await
+    }
+    let admin_pubs: Vec<Pubkey> = env.admins.iter().map(|k| k.pubkey()).collect();
+    let relayer_pubs: Vec<Pubkey> = env.relayers.iter().map(|k| k.pubkey()).collect();
+
+    // Pause with 2 relayers — the fast emergency path.
+    let ix = pause_ix(program_id, config_pda, &relayer_pubs[..2], &LockInstruction::Pause);
+    send_signed(&mut env, ix, &[], &[0, 1]).await.unwrap();
+
+    // One admin is below the 2-of-3 unpause threshold.
+    let ix = pause_ix(program_id, config_pda, &admin_pubs[..1], &LockInstruction::Unpause);
+    let result = send_signed(&mut env, ix, &[0], &[]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // One admin plus one relayer still fails: unpause counts
+    // admins only, so a relayer signature adds nothing here even
+    // though the same pair could have paused.
+    let mut mixed_pubs = admin_pubs[..1].to_vec();
+    mixed_pubs.push(relayer_pubs[0]);
+    let ix = pause_ix(program_id, config_pda, &mixed_pubs, &LockInstruction::Unpause);
+    let result = send_signed(&mut env, ix, &[0], &[0]).await;
+    assert_custom_error(result, BridgeError::Unauthorized);
+
+    // Both failed attempts left the config untouched: still
+    // paused, and the tightening window was not started.
+    let acc = env
+        .context
+        .banks_client
+        .get_account(config_pda)
+        .await
+        .unwrap()
+        .unwrap();
+    let cfg = LockConfig::try_from_slice(&acc.data).unwrap();
+    assert!(cfg.paused);
+    assert_eq!(cfg.tightened_until_slot, 0);
+    let result = send_deposit(&mut env, 10_000, Pubkey::new_unique(), 2).await;
+    assert_custom_error(result, BridgeError::BridgePaused);
+
+    // Two admins unpause; deposits resume.
+    let ix = pause_ix(program_id, config_pda, &admin_pubs[..2], &LockInstruction::Unpause);
+    send_signed(&mut env, ix, &[0, 1], &[]).await.unwrap();
+    send_deposit(&mut env, 10_000, Pubkey::new_unique(), 2)
+        .await
+        .unwrap();
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 60_000);
+}
