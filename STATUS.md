@@ -1,15 +1,17 @@
 # Machine — Status: PROVEN vs NEXT
 
-Verified 2026-12-01 by a full local `make verify` run
-(bridge workspace 252 passed, LaunchGuard 68 passed, PQ vault
+Verified 2026-12-02 by a full local `make verify` run
+(bridge workspace 254 passed, LaunchGuard 68 passed, PQ vault
 17 passed, registry export 11 passed, RugCall 130 passed, fork
 suite 79 OK, resolver JS suite 114 passed, app JS suite 174
-passed — total 845, 0 failed)
-run on 2026-12-01 against
-commit `257e562` (the code-review debate round 18
-docs-consistency fixes, see P65; docs only — the code
-verified is that of `7ed5b09`, the pause-threshold tests on
-both bridge programs, see P64). The previous pin, `612c284`, was the
+passed — total 847, 0 failed)
+run on 2026-12-02 against
+commit `d6b4a57` (the unpause admin-multisig threshold tests on
+both bridge programs, see P66). The previous pin, `257e562`, was the
+code-review debate round 18
+docs-consistency fixes (see P65; docs only — the code
+it verified was that of `7ed5b09`, the pause-threshold tests on
+both bridge programs, see P64); `612c284` was the
 code-review debate round 17 ops/scripts
 fixes (see P63); `656cd28` was the mint-side
 KillSwitch gating and permanence
@@ -158,6 +160,7 @@ cd bridge && cargo build --release && cargo test --release
 
 | P64 | Pause thresholds pinned on both bridge programs (added 2026-12-01, commit `7ed5b09`) | Pause — the bridge's emergency brake — carries a dual threshold in BRIDGE.md 4.3 (2-of-3 admins OR any 2 of 5 relayers), but every existing pause test on both programs used the relayer pair only, so neither threshold edge was pinned and the admin pause path had never been exercised at all. New test `pause_requires_two_signers_and_admins_can_pause` in both `machine-bridge` and `solana-lock` pins: one relayer is below the 2-of-5 threshold (Unauthorized); one admin is below the 2-of-3 threshold (Unauthorized); the failed attempts leave the bridge unpaused (a mint / a deposit still succeeds); two admins pause; operations are refused while paused (BridgePaused — mints on the mint side, deposits and unlocks on the lock side); two admins unpause and operations resume, with the refused crossing's nonce unconsumed. The handlers were correct — the gap was coverage of the last unpinned governance threshold, now closed on both sides; with this, every admin/operator instruction on both programs (SetRelayers, SetCap, Pause/Unpause, KillSwitch) has its gating pinned. Tests only: no program change, no SBF rebuild, no audit-scope change. Bridge workspace **252 passed, 0 failed**; repo total **845**. Verification note: the first three full `make verify` runs of the day each failed one pre-existing, untouched test (the `rotation_while_paused_takes_effect_without_unpausing` test, on the lock side twice and the mint side once — the final crossing refused BridgePaused under parallel load); each affected suite passed standalone and the fourth full run was green end to end — the same load-dependent flake family recorded on 2026-11-28 and 2026-11-30. Local only — see N3. |
 | P65 | Code-review debate round 18 — scope 6, third rotation: whole-repo consistency pass (added 2026-12-01, commit `257e562`) | Two independent reviewers audited docs vs code claims, error codes and constants cold (A: 9 findings, B: 8; seven groups were duplicates), debated finding-by-finding — every finding was conceded by both sides, none killed, no deadlock; the one severity dispute (bridge/VERIFY breakdown, Low vs Medium) settled at Medium. 10 merged groups, all documentation defects, reproduced by grep/measurement against a fresh `make verify` run (bridge 252: bridge-common 54, machine-bridge 39, solana-lock 37 = 36 + 1 precompile-cost, relayer 78, proof-bundle 29, receipt-indexer 15; repo total 845 — the headline totals and the `7ed5b09` pin were already correct). The Dec-1 pause-threshold tests (+1 in each bridge program) had updated the headlines but not every per-crate breakdown: bridge/VERIFY.md, ECOSYSTEM.md (two surfaces), WHITEPAPER.md §8.1, README.md's bridge paragraph, LAUNCH_CHECKLIST.md item 21, bridge/README.md and the relayer and proof-bundle docs are corrected, and ECOSYSTEM/WHITEPAPER no longer date the `7ed5b09` verification to 2026-11-30 (that commit is 2026-12-01). **Status page SBF pins (Medium):** `status/index.html` presented the superseded 2026-11-18 bridge builds (`a22bccd8…` / `7d0ab41f…`) as current; the root cause was bridge/VERIFY.md's current pin writing the sizes bare, which `status/generate.py`'s parser does not match, so it fell through to the older record — the pin now uses the parenthesised form of the dated entries and the regenerated page carries the current builds (`381852c9…` 215,024 B, `f66454d5…` 215,864 B, measured on disk). Docs only: no code or program change, no SBF rebuild. Repo total **845** unchanged. Local only — see N3. |
+| P66 | Unpause admin-multisig threshold pinned on both bridge programs (added 2026-12-02, commit `d6b4a57`) | Unpause — the revival path — is admin-multisig only in BRIDGE.md 4.3 (`verify_admins`, 2-of-3, no relayer path), but the threshold edge itself was never attempted: existing tests pinned that a relayer pair cannot unpause and that two admins can, while a single admin reviving the bridge alone was untested on both programs. New test `unpause_requires_two_admins` in both `machine-bridge` and `solana-lock` pins: pause by 2 relayers; one admin unpause fails (Unauthorized); one admin plus one relayer unpause fails (Unauthorized — unpause counts admins only, so pause's dual threshold does not carry over); the failed attempts change nothing (the bridge stays paused — a mint / a deposit is refused with BridgePaused and its nonce is not consumed — and on the lock side `tightened_until_slot` is still 0, so a failed unpause does not start the tightened-cap recovery window); two admins unpause and operations resume. The handlers were correct — the gap was coverage of the revival threshold, now closed on both sides; with this, every threshold edge of Pause/Unpause is pinned. Tests only: no program change, no SBF rebuild, no audit-scope change. Bridge workspace **254 passed, 0 failed**; repo total **847**. `make verify` green on the first full run. Local only — see N3. |
 
 ## NEXT
 
