@@ -194,6 +194,22 @@ impl RelayerConfig {
                 "solana_safety_margin_slots must be >= 16 (BRIDGE.md 2.5)".into(),
             ));
         }
+        // Ceiling (debate scope-2r4, A-F2): the expiry window above is
+        // capped for exactly this reason — a fat-fingered margin in
+        // the millions/billions makes check_finalized return
+        // NotFinalized forever, a silent permanent stall. 1,000,000
+        // slots (~4.6 days) is the same bound the old slot-based
+        // expiry cap used; honest margins are tens of slots.
+        if self.solana_safety_margin_slots > 1_000_000 {
+            return Err(RelayerError::InvalidConfig(
+                "solana_safety_margin_slots must be <= 1_000_000".into(),
+            ));
+        }
+        if self.machine_safety_margin_slots > 1_000_000 {
+            return Err(RelayerError::InvalidConfig(
+                "machine_safety_margin_slots must be <= 1_000_000".into(),
+            ));
+        }
         // The attestation directory is shared and peer-writable:
         // keypairs and local state must never live inside it. The
         // comparison is on NORMALIZED paths (debate scope-2r2,
@@ -351,6 +367,16 @@ mod tests {
         let mut cfg: RelayerConfig = serde_json::from_str(&valid_config_json()).unwrap();
         cfg.state_path = "/tmp/attestations/state.json".into();
         assert!(cfg.validate().is_err(), "state inside shared attestation_dir must be rejected");
+    }
+
+    #[test]
+    fn huge_safety_margins_rejected() {
+        let mut cfg: RelayerConfig = serde_json::from_str(&valid_config_json()).unwrap();
+        cfg.solana_safety_margin_slots = u64::MAX;
+        assert!(cfg.validate().is_err(), "huge solana margin must be rejected");
+        let mut cfg: RelayerConfig = serde_json::from_str(&valid_config_json()).unwrap();
+        cfg.machine_safety_margin_slots = u64::MAX;
+        assert!(cfg.validate().is_err(), "huge machine margin must be rejected");
     }
 
     #[test]

@@ -126,6 +126,18 @@ pub enum AuditEvent {
         nonce: u64,
         reason: String,
     },
+    /// A submission is about to be broadcast (debate scope-2r4,
+    /// B-F1): written BEFORE send_transaction, because the
+    /// `Submitted` entry can only be appended after the send and a
+    /// failure of that append would otherwise leave an executed
+    /// crossing with no audit record at all. An intent entry with
+    /// no matching `Submitted` means the send failed or the
+    /// post-send append failed; the on-chain receipt decides which.
+    SubmitIntent {
+        direction: String,
+        nonce: u64,
+        message_hash: String,
+    },
     /// A quorum attestation was submitted to the destination chain.
     Submitted {
         direction: String,
@@ -393,6 +405,41 @@ mod tests {
             log.append(signed(nonce)).unwrap();
         }
         (path, log)
+    }
+
+    #[test]
+    fn submit_intent_precedes_submitted_in_a_verifiable_chain() {
+        // Debate scope-2r4, B-F1 regression: an intent entry written
+        // before broadcast and the Submitted entry after it must
+        // both chain and verify, so an executed crossing whose
+        // post-send append failed still leaves the intent record.
+        let path = fresh_path("intent");
+        let mut log = AuditLog::open(&path).unwrap();
+        log.append(AuditEvent::SubmitIntent {
+            direction: "solana-to-machine".to_string(),
+            nonce: 7,
+            message_hash: "cd".repeat(32),
+        })
+        .unwrap();
+        log.append(AuditEvent::Submitted {
+            direction: "solana-to-machine".to_string(),
+            nonce: 7,
+            message_hash: "cd".repeat(32),
+            tx_signature: "Sig1111111111111111111111111111111111111111".to_string(),
+        })
+        .unwrap();
+        assert_eq!(log.len(), 2);
+        verify_chain(log.entries()).unwrap().unwrap();
+        // The intent alone (post-send append never landed) verifies too.
+        let path2 = fresh_path("intent-only");
+        let mut log2 = AuditLog::open(&path2).unwrap();
+        log2.append(AuditEvent::SubmitIntent {
+            direction: "machine-to-solana".to_string(),
+            nonce: 3,
+            message_hash: "ef".repeat(32),
+        })
+        .unwrap();
+        verify_chain(log2.entries()).unwrap().unwrap();
     }
 
     #[test]

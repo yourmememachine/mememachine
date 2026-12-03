@@ -773,6 +773,18 @@ fn submit(
     );
     let wire = bincode::serialize(&tx)
         .map_err(|e| RelayerError::Rpc(format!("transaction serialize: {e}")))?;
+    // Intent BEFORE broadcast (debate scope-2r4, B-F1): the
+    // Submitted append below runs only after the send, and its
+    // failure must not leave an executed crossing unrecorded —
+    // the same ordering round 14 fixed for Signed in sign_once.
+    log_event(
+        cfg,
+        AuditEvent::SubmitIntent {
+            direction: direction.label().to_string(),
+            nonce,
+            message_hash: hash_hex(&message),
+        },
+    )?;
     let sig = client.send_transaction(&B64.encode(wire))?;
     println!("submitted: {sig}");
     log_event(
