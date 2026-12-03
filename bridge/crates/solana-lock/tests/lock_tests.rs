@@ -1037,6 +1037,41 @@ async fn unlock_2_of_5_fails() {
 }
 
 #[tokio::test]
+async fn unlock_with_duplicate_relayer_signature_fails() {
+    // Quorum counts distinct relayers, not signature entries
+    // (added 2026-12-03, daily build). The mint side has pinned
+    // this since the quorum shipped (duplicate_relayer_signature_
+    // counts_once); the lock side — the program that releases
+    // locked reserves — had no equivalent test, although a
+    // duplicate-counting bug here would let two compromised
+    // relayers forge a 3-of-5 quorum and drain the vault.
+    let mut env = setup(100_000, 500_000, 2_000_000).await;
+    send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
+        .await
+        .unwrap();
+    // 500 is exactly 1% of the 50,000 locked — inside every cap,
+    // so only the quorum check can refuse this unlock.
+    let msg = burn_message(1, 500, env.user.pubkey(), env.source_mint);
+    // Relayer 0 twice plus relayer 1 once: three signature entries
+    // but only two distinct relayers — quorum (3) must not be
+    // reached.
+    let mut sigs = sign_attestation(&msg, &env.relayers[0..1], 1);
+    sigs.extend(sign_attestation(&msg, &env.relayers[0..2], 2));
+    assert_eq!(sigs.len(), 3);
+    let result = send_unlock(&mut env, msg.clone(), sigs).await;
+    assert_custom_error(result, BridgeError::QuorumNotReached);
+    // The failed attempt changed nothing: the vault still holds
+    // the full deposit and the nonce is unconsumed, so a genuine
+    // 3-of-5 quorum for the same message still unlocks.
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 50_000);
+    assert_eq!(total_locked(&mut env).await, 50_000);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_unlock(&mut env, msg, sigs).await.unwrap();
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 49_500);
+    assert_eq!(total_locked(&mut env).await, 49_500);
+}
+
+#[tokio::test]
 async fn unlock_over_per_tx_cap_fails() {
     let mut env = setup(100_000, 500_000, 2_000_000).await;
     send_deposit(&mut env, 150_000, Pubkey::new_unique(), 1)
