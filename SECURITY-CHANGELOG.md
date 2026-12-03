@@ -7,6 +7,21 @@ or the audit surface, it gets a line here in the same commit or
 the next one. Routine docs and test-count syncs are omitted unless
 they record a security finding.
 
+- **2026-12-03 — `ed861e8`** Code-review debate round 20
+  (scope 2, fourth rotation: relayer; two reviewers,
+  debate reconciled, no finding killed). Config
+  validation now caps both safety margins at 1,000,000
+  slots — an unbounded margin silently stalled finality
+  checks forever. `submit` writes a new `SubmitIntent`
+  audit entry before broadcasting, so an executed
+  crossing is recorded even if the post-send `Submitted`
+  append fails. 2 new regression tests. Survived but
+  not patched (Medium): crossings to recipients with no
+  existing destination token account are unsubmittable
+  and expire — remedy is a payer-funding policy call.
+  Off-chain relayer only; no program change, no SBF
+  rebuild. Localnet only; not deployed.
+
 - **2026-12-01 — `257e562`** Code-review debate round 18
   (scope 6, third rotation: whole-repo consistency;
   two reviewers, debate reconciled, no finding killed).

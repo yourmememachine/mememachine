@@ -6,9 +6,9 @@ in one place, and so the scope is fixed in public before the
 engagement — an audit with a quietly narrowed scope is worse than
 none, because it looks like assurance.
 
-Last verified commit: `b742a3a` (2026-12-03; `make verify` green —
-bridge workspace 255 passed, LaunchGuard 68 passed, PQ vault 17
-passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 848). The pin is refreshed after every full verification run;
+Last verified commit: `ed861e8` (2026-12-03; `make verify` green —
+bridge workspace 257 passed, LaunchGuard 68 passed, PQ vault 17
+passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 850). The pin is refreshed after every full verification run;
 STATUS.md and BRIDGE.md carry the same pin.
 
 ## What must be audited before real value moves
@@ -674,6 +674,29 @@ chain configuration gates any public chain launch. Both scopes:
 > bytes actually read. 4 new regression tests. The
 > relayer was already in Scope A. Auditors should still
 > quote against the current `main` HEAD.
+>
+> **Scope update 2026-12-03 (commit `ed861e8`) — debate
+> round 20, scope 2 fourth rotation (relayer) — off-chain
+> only, no program change, no SBF rebuild.** Two
+> independent reviewers audited the relayer cold (3
+> findings raised), debated finding-by-finding — every
+> finding conceded by both sides, none killed, no
+> deadlock. Fixes: config validation now caps both
+> safety margins at 1,000,000 slots (a fat-fingered
+> margin previously stalled finality checks forever,
+> silently); and `submit` writes a new `SubmitIntent`
+> audit entry BEFORE broadcasting, so an executed
+> crossing whose post-send `Submitted` append fails is
+> no longer unrecorded in the audit log. 2 new
+> regression tests. One surviving finding was NOT
+> patched: a crossing to a recipient with no existing
+> destination token account can never be submitted
+> (the relayer derives the ATA but creates none, and
+> the attestation expires after at most 400,000 s) —
+> the remedy is a payer-funding policy decision
+> recorded for the operator. The relayer was already
+> in Scope A. Auditors should still quote against the
+> current `main` HEAD.
 
 ### Scope B — Chain configuration (gating: public chain claims)
 | Component | Where |

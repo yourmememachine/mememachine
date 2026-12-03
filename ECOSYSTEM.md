@@ -26,7 +26,7 @@ Repositories / locations:
 | Solana OS (browser interface) | Hosted browser artifact (slug `solana-os`), source at `~/workspace/ts-spaces/solana-os/index.html` — not a GitHub repo |
 
 Verified totals at this date (`make verify`, 2026-12-03, against
-commit `b742a3a`): **848 passed, 0 failed** — bridge workspace 255,
+commit `ed861e8`): **850 passed, 0 failed** — bridge workspace 257,
 LaunchGuard 68, PQ Vault 17, registry export 11, RugCall 130, fork
 suite 79, resolver JS 114, app JS 174.
 
@@ -90,9 +90,9 @@ relayer exists (`bridge/crates/relayer/`) but has never run live;
 no asset has crossed, nothing here holds real funds.
 
 **Proven.** Built and tested locally only. Re-verified 2026-12-03:
-`cargo test --release` in `bridge/` — **255 passed, 0 failed**
+`cargo test --release` in `bridge/` — **257 passed, 0 failed**
 (54 bridge-common (50 unit + 4 cap-accounting property tests), 40 machine-bridge, 39 solana-lock
-including the precompile-cost test, 78 relayer including the
+including the precompile-cost test, 80 relayer including the
 full end-to-end drill, 29 proof bundle, 15 receipt indexer).
 Full output in `bridge/VERIFY.md`.
 
@@ -249,7 +249,7 @@ What does **not** connect today:
   chain they belong to is a local testnet whose validator is
   currently stalled at slot 29,100.
 - Saying "the bridge is built" is true of the **programs and their
-  tests** (255/255 in the bridge workspace locally, including 78/78 relayer, 29/29 proof
+  tests** (257/257 in the bridge workspace locally, including 80/80 relayer, 29/29 proof
   bundle, and 15/15 receipt indexer). It is not a claim
   that bridging works — nothing is deployed, nothing has crossed,
   and no relayer has run live.
