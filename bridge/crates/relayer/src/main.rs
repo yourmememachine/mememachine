@@ -9,9 +9,13 @@
 //!   relayer --config relayer.json run --destination-token-account <pubkey>
 //!
 //! `submit` and `run` are dry-run unless the config sets
-//! `"submit_enabled": true`. The destination token account must be
-//! owned by the message recipient and hold the right mint — the
-//! destination program enforces both, and rejects otherwise.
+//! `"submit_enabled": true`. An existing destination token account
+//! must be owned by the message recipient and hold the right mint —
+//! the destination program enforces both, and rejects otherwise.
+//! If the recipient's associated token account does not exist yet
+//! (a first-time recipient), the submission creates it in the same
+//! transaction, funded by the payer within a fixed rent-plus-fee
+//! bound (debate scope-2r4, A-F1).
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use bridge_common::{nonce_pda, EventRecord};
@@ -24,7 +28,11 @@ use relayer::rpc::{
     SourceTransferCheck,
 };
 use relayer::signing::RelayerSigner;
-use relayer::submit::{build_mint_instructions, build_unlock_instructions};
+use relayer::submit::{
+    build_mint_instructions, build_unlock_instructions, creation_funding_sufficient,
+    derived_destination_token_account, plan_destination_account, DestinationAccountPlan,
+    DESTINATION_ACCOUNT_RENT_LAMPORTS, SUBMISSION_FEE_LAMPORTS,
+};
 use relayer::watcher::{poll_once, PollOutcome, RelayerState, SourceChain};
 use relayer::{RelayerError, Result};
 use solana_program::pubkey::Pubkey;
@@ -555,19 +563,6 @@ fn collect(
     }
 }
 
-/// Derive the recipient's associated token account — the
-/// deterministic destination for a crossing when the operator did
-/// not name an explicit account (debate scope-2r3, B-F2).
-fn derived_destination_token_account(recipient: &Pubkey, mint: &Pubkey) -> Pubkey {
-    let token_program = Pubkey::from_str("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA").unwrap();
-    let ata_program = Pubkey::from_str("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL").unwrap();
-    Pubkey::find_program_address(
-        &[recipient.as_ref(), token_program.as_ref(), mint.as_ref()],
-        &ata_program,
-    )
-    .0
-}
-
 fn submit(
     cfg: &RelayerConfig,
     direction: Direction,
@@ -625,32 +620,58 @@ fn submit(
     // enforces both, but checking here turns a guaranteed on-chain
     // rejection (and a wrong-recipient run-loop configuration) into
     // a clear local error before any transaction is built.
-    {
-        let data = dest_client(cfg, direction)
-            .account_data(destination_token_account)?
-            .ok_or_else(|| {
-                RelayerError::Rpc(format!(
-                    "no destination token account at {destination_token_account}"
-                ))
-            })?;
-        if data.len() < 64 {
-            return Err(RelayerError::Rpc(
-                "destination token account data too short".into(),
-            ));
+    //
+    // Debate scope-2r4 (A-F1): a MISSING account is no longer an
+    // automatic hard error. If the missing account is the
+    // recipient's associated token account for the destination
+    // mint — the first-time-recipient case — the submission
+    // creates it in the same transaction (the plan in submit.rs
+    // decides; creation is funded by the payer under the bound
+    // checked before broadcast below). A missing account of any
+    // other kind keeps the hard error: the relayer cannot create
+    // an arbitrary account.
+    let create_destination_account = {
+        let expected_mint = expected_mint_for_dest;
+        match dest_client(cfg, direction).account_data(destination_token_account)? {
+            Some(data) => {
+                if data.len() < 64 {
+                    return Err(RelayerError::Rpc(
+                        "destination token account data too short".into(),
+                    ));
+                }
+                let mint = Pubkey::try_from(&data[0..32]).unwrap();
+                let owner = Pubkey::try_from(&data[32..64]).unwrap();
+                if mint != expected_mint || owner != message.recipient {
+                    return Err(RelayerError::Rpc(format!(
+                        "destination token account {destination_token_account} has mint {mint} / owner {owner}, expected mint {expected_mint} / recipient {}",
+                        message.recipient
+                    )));
+                }
+                false
+            }
+            None => match plan_destination_account(
+                false,
+                destination_token_account,
+                &message.recipient,
+                &expected_mint,
+            ) {
+                DestinationAccountPlan::CreateAssociated => {
+                    println!(
+                        "{}: nonce {}: no destination token account at {} yet; the submission will create the recipient's associated token account",
+                        direction.label(),
+                        nonce,
+                        destination_token_account
+                    );
+                    true
+                }
+                _ => {
+                    return Err(RelayerError::Rpc(format!(
+                        "no destination token account at {destination_token_account}"
+                    )));
+                }
+            },
         }
-        let mint = Pubkey::try_from(&data[0..32]).unwrap();
-        let owner = Pubkey::try_from(&data[32..64]).unwrap();
-        let expected_mint = match direction {
-            Direction::SolanaToMachine => cfg.wrapped_mint(),
-            Direction::MachineToSolana => cfg.source_mint(),
-        };
-        if mint != expected_mint || owner != message.recipient {
-            return Err(RelayerError::Rpc(format!(
-                "destination token account {destination_token_account} has mint {mint} / owner {owner}, expected mint {expected_mint} / recipient {}",
-                message.recipient
-            )));
-        }
-    }
+    };
     println!(
         "{}: quorum for nonce {} ({} signatures), amount {} to {}",
         direction.label(),
@@ -706,6 +727,7 @@ fn submit(
             &cfg.wrapped_mint(),
             destination_token_account,
             &payer_pk,
+            create_destination_account,
         ),
         Direction::MachineToSolana => build_unlock_instructions(
             &cfg.lock_program_id(),
@@ -714,15 +736,21 @@ fn submit(
             &cfg.vault(),
             destination_token_account,
             &payer_pk,
+            create_destination_account,
         ),
     };
 
     if !cfg.submit_enabled {
         println!(
-            "dry-run (submit_enabled=false): would submit {} as {} instructions (ed25519 precompile + bridge) to program {}",
+            "dry-run (submit_enabled=false): would submit {} as {} instructions ({}) to program {}",
             direction.label(),
             ixs.len(),
-            ixs[1].program_id
+            if create_destination_account {
+                "ed25519 precompile + destination account creation + bridge"
+            } else {
+                "ed25519 precompile + bridge"
+            },
+            ixs[ixs.len() - 1].program_id
         );
         logged.log(
             cfg,
@@ -736,6 +764,24 @@ fn submit(
     }
 
     let client = dest_client(cfg, direction);
+    // Fee-funding bound (debate scope-2r4, A-F1 remedy): a
+    // submission that creates the destination account spends the
+    // payer's lamports on rent. Refuse to broadcast unless the
+    // payer provably covers the bounded cost — rent for one token
+    // account plus the one-signature fee — so the crossing fails
+    // here with a clear, retryable error (fund the payer, or create
+    // the account out-of-band) instead of failing on-chain, and the
+    // payer's spend per crossing can never exceed the bound.
+    if create_destination_account {
+        let payer_lamports = client.account_lamports(&payer_pk)?;
+        if !creation_funding_sufficient(payer_lamports) {
+            return Err(RelayerError::Rpc(format!(
+                "payer {payer_pk} holds {payer_lamports} lamports, below the {} needed to create destination token account {destination_token_account} (rent {DESTINATION_ACCOUNT_RENT_LAMPORTS} + fee {SUBMISSION_FEE_LAMPORTS}); fund the payer or create the account for {} out-of-band",
+                DESTINATION_ACCOUNT_RENT_LAMPORTS + SUBMISSION_FEE_LAMPORTS,
+                message.recipient
+            )));
+        }
+    }
     let blockhash_str = client.latest_blockhash()?;
     let blockhash = solana_sdk::hash::Hash::from_str(&blockhash_str)
         .map_err(|e| RelayerError::Rpc(format!("blockhash: {e}")))?;

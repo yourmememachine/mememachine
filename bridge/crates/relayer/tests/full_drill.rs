@@ -32,7 +32,10 @@ use bridge_common::{
 use relayer::attestation::{AttestationFile, Collector};
 use relayer::message::{build_message, Direction, ObservedEvent};
 use relayer::signing::RelayerSigner;
-use relayer::submit::{build_mint_instructions, build_unlock_instructions};
+use relayer::submit::{
+    build_mint_instructions, build_unlock_instructions, derived_destination_token_account,
+    DESTINATION_ACCOUNT_RENT_LAMPORTS,
+};
 use solana_program_test::{processor, ProgramTest, ProgramTestContext};
 use solana_sdk::{
     instruction::{AccountMeta, Instruction},
@@ -332,6 +335,31 @@ fn spl_token_builtin<'a>(
     .into();
 }
 
+/// Native (builtin) wrapper for the SPL Associated Token Account
+/// program, same pattern as `spl_token_builtin` above. Registered
+/// so the destination-account creation path (debate scope-2r4,
+/// A-F1) executes against the real ATA program in the drill banks.
+fn spl_ata_builtin<'a>(
+    vm: *mut solana_program_test::EbpfVm<'a, solana_program_test::InvokeContext<'static>>,
+    _arg0: u64,
+    _arg1: u64,
+    _arg2: u64,
+    _arg3: u64,
+    _arg4: u64,
+) {
+    let vm = unsafe {
+        &mut *((vm as *mut u64)
+            .offset(-(solana_program_test::get_runtime_environment_key() as isize))
+            as *mut solana_program_test::EbpfVm<solana_program_test::InvokeContext>)
+    };
+    vm.program_result = solana_program_test::invoke_builtin_function(
+        spl_associated_token_account::processor::process_instruction,
+        vm.context_object_pointer,
+    )
+    .map_err(|err| solana_program_test::EbpfError::SyscallError(err))
+    .into();
+}
+
 async fn setup_chains() -> Chains {
     // Five relayers: one identity as dalek signer (relayer) and as
     // solana keypair (program config + pause signing).
@@ -367,6 +395,11 @@ async fn setup_chains() -> Chains {
     // builtin: `add_program` would panic in SBF mode (BPF_OUT_DIR set) because
     // no spl_token.so exists to load.
     sol_test.add_builtin_program("spl_token", spl_token::id(), spl_token_builtin);
+    sol_test.add_builtin_program(
+        "spl_associated_token_account",
+        spl_associated_token_account::id(),
+        spl_ata_builtin,
+    );
     seed_programdata(&mut sol_test, &lock_pid, &deployer.pubkey());
     let mut sol = sol_test.start_with_context().await;
     fund_deployer(&mut sol, &deployer.pubkey()).await;
@@ -434,6 +467,11 @@ async fn setup_chains() -> Chains {
     // builtin: `add_program` would panic in SBF mode (BPF_OUT_DIR set) because
     // no spl_token.so exists to load.
     machine_test.add_builtin_program("spl_token", spl_token::id(), spl_token_builtin);
+    machine_test.add_builtin_program(
+        "spl_associated_token_account",
+        spl_associated_token_account::id(),
+        spl_ata_builtin,
+    );
     seed_programdata(&mut machine_test, &machine_pid, &deployer.pubkey());
     let mut machine = machine_test.start_with_context().await;
     fund_deployer(&mut machine, &deployer.pubkey()).await;
@@ -586,6 +624,7 @@ async fn full_local_drill() {
         &chains.wrapped_mint,
         &chains.recipient_token_account,
         &machine_payer,
+        false,
     );
     submit(&mut chains.machine, &mint_ixs).await.unwrap();
     assert_eq!(
@@ -646,6 +685,7 @@ async fn full_local_drill() {
         &chains.wrapped_mint,
         &chains.recipient_token_account,
         &machine_payer,
+        false,
     );
     // Pause the Machine bridge with 2 relayer signers.
     let (machine_config, _) = config_pda(&machine_pid);
@@ -785,6 +825,7 @@ async fn full_local_drill() {
         &chains.vault,
         &chains.user_token_account,
         &sol_payer,
+        false,
     );
     submit(&mut chains.sol, &unlock_ixs).await.unwrap();
     assert_eq!(
@@ -937,6 +978,7 @@ async fn cross_to_machine(chains: &mut Chains, nonce: u64, amount: u64) {
         &chains.wrapped_mint,
         &chains.recipient_token_account,
         &machine_payer,
+        false,
     );
     submit(&mut chains.machine, &mint_ixs).await.unwrap();
     // Receipt hash-binding, every crossing (backlog #10).
@@ -1014,6 +1056,7 @@ async fn cross_to_solana(chains: &mut Chains, nonce: u64, amount: u64) {
         &chains.vault,
         &chains.user_token_account,
         &sol_payer,
+        false,
     );
     submit(&mut chains.sol, &unlock_ixs).await.unwrap();
     // Receipt hash-binding, every crossing (backlog #10).
@@ -1073,4 +1116,294 @@ async fn volume_drill_many_crossings_reconcile() {
             format!("final state: vault {vault_final} locked == {wrapped_final} wrapped outstanding"),
         ],
     );
+}
+
+async fn payer_lamports(ctx: &mut ProgramTestContext) -> u64 {
+    let payer = ctx.payer.pubkey();
+    ctx.banks_client
+        .get_account(payer)
+        .await
+        .unwrap()
+        .expect("the context payer is funded")
+        .lamports
+}
+
+/// Deposit -> attest -> mint into a chosen destination account,
+/// optionally with destination-account creation in the submission.
+/// Returns the Machine payer's lamport debit for the submit alone,
+/// so tests can price one crossing against another exactly.
+async fn deposit_and_mint(
+    chains: &mut Chains,
+    tag: &str,
+    nonce: u64,
+    amount: u64,
+    destination_wallet: Pubkey,
+    dest_account: Pubkey,
+    create: bool,
+) -> u64 {
+    let lock_pid = lock_program_id();
+    let machine_pid = machine_program_id();
+    let machine_payer = chains.machine.payer.pubkey();
+    deposit(chains, nonce, amount, destination_wallet).await;
+    let record = read_event(&mut chains.sol, &lock_pid, DIR_SOLANA_TO_MACHINE, nonce).await;
+    let event = ObservedEvent {
+        record,
+        sender: chains.user.pubkey(),
+        source_tx: [nonce as u8; 64],
+        source_block_time: TEST_SOURCE_TS,
+    };
+    let message = build_message(
+        Direction::SolanaToMachine,
+        &event,
+        chains.source_mint,
+        EXPIRY_WINDOW,
+    )
+    .unwrap();
+    let dir = drill_dir(&format!("{tag}{nonce}"));
+    attest(&dir, Direction::SolanaToMachine, &message, &chains.signers, &[0, 1, 2]);
+    let (collected, sigs) = chains
+        .collector
+        .collect(&dir, Direction::SolanaToMachine, nonce, DEST_NOW)
+        .unwrap();
+    let mint_ixs = build_mint_instructions(
+        &machine_pid,
+        &collected,
+        sigs,
+        &chains.wrapped_mint,
+        &dest_account,
+        &machine_payer,
+        create,
+    );
+    let before = payer_lamports(&mut chains.machine).await;
+    submit(&mut chains.machine, &mint_ixs).await.unwrap();
+    let debit = before - payer_lamports(&mut chains.machine).await;
+    let _ = std::fs::remove_dir_all(dir);
+    debit
+}
+
+/// Burn -> attest -> unlock into a chosen destination account,
+/// optionally with destination-account creation in the submission.
+/// Returns the Solana payer's lamport debit for the submit alone.
+async fn burn_and_unlock(
+    chains: &mut Chains,
+    tag: &str,
+    nonce: u64,
+    amount: u64,
+    destination_wallet: Pubkey,
+    dest_account: Pubkey,
+    create: bool,
+) -> u64 {
+    let lock_pid = lock_program_id();
+    let machine_pid = machine_program_id();
+    let machine_payer = chains.machine.payer.pubkey();
+    let sol_payer = chains.sol.payer.pubkey();
+    let (machine_config, _) = config_pda(&machine_pid);
+    let (burn_record_pda, _) = nonce_pda(&machine_pid, DIR_MACHINE_TO_SOLANA, nonce);
+    let blockhash = chains.machine.banks_client.get_latest_blockhash().await.unwrap();
+    let burn_ix = Instruction::new_with_borsh(
+        machine_pid,
+        &MachineInstruction::Burn {
+            amount,
+            destination: destination_wallet,
+            nonce,
+        },
+        vec![
+            AccountMeta::new(machine_config, false),
+            AccountMeta::new(chains.recipient_token_account, false),
+            AccountMeta::new(chains.wrapped_mint, false),
+            AccountMeta::new(burn_record_pda, false),
+            AccountMeta::new_readonly(chains.recipient.pubkey(), true),
+            AccountMeta::new(machine_payer, true),
+            AccountMeta::new_readonly(spl_token::id(), false),
+            AccountMeta::new_readonly(solana_sdk::system_program::id(), false),
+        ],
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &[burn_ix],
+        Some(&machine_payer),
+        &[&chains.machine.payer, &chains.recipient],
+        blockhash,
+    );
+    chains.machine.banks_client.process_transaction(tx).await.unwrap();
+    let record = read_event(&mut chains.machine, &machine_pid, DIR_MACHINE_TO_SOLANA, nonce).await;
+    let event = ObservedEvent {
+        record,
+        sender: chains.recipient.pubkey(),
+        source_tx: [100 + nonce as u8; 64],
+        source_block_time: TEST_SOURCE_TS,
+    };
+    let message = build_message(
+        Direction::MachineToSolana,
+        &event,
+        chains.source_mint,
+        EXPIRY_WINDOW,
+    )
+    .unwrap();
+    let dir = drill_dir(&format!("{tag}{nonce}"));
+    attest(&dir, Direction::MachineToSolana, &message, &chains.signers, &[0, 1, 2]);
+    let (collected, sigs) = chains
+        .collector
+        .collect(&dir, Direction::MachineToSolana, nonce, DEST_NOW)
+        .unwrap();
+    let unlock_ixs = build_unlock_instructions(
+        &lock_pid,
+        &collected,
+        sigs,
+        &chains.vault,
+        &dest_account,
+        &sol_payer,
+        create,
+    );
+    let before = payer_lamports(&mut chains.sol).await;
+    submit(&mut chains.sol, &unlock_ixs).await.unwrap();
+    let debit = before - payer_lamports(&mut chains.sol).await;
+    let _ = std::fs::remove_dir_all(dir);
+    debit
+}
+
+/// Debate scope-2r4 (A-F1), executed end-to-end: a crossing to a
+/// first-time recipient — whose associated token account does not
+/// exist — used to be unsubmittable forever. With creation in the
+/// submission it completes, the created account is the recipient's
+/// own token account holding the crossed amount, and the payer's
+/// extra spend over an ordinary crossing is exactly the bounded
+/// rent, never more.
+#[tokio::test]
+async fn first_time_recipient_mint_creates_destination_account() {
+    let mut chains = setup_chains().await;
+    let machine_pid = machine_program_id();
+    let recipient_pub = chains.recipient.pubkey();
+    let recipient_account = chains.recipient_token_account;
+
+    // Baseline: the identical crossing to an EXISTING account.
+    let baseline_debit = deposit_and_mint(
+        &mut chains,
+        "af1m",
+        1,
+        5_000_000,
+        recipient_pub,
+        recipient_account,
+        false,
+    )
+    .await;
+
+    // The first-time recipient: a fresh wallet, no ATA anywhere.
+    let fresh = Keypair::new();
+    let ata = derived_destination_token_account(&fresh.pubkey(), &chains.wrapped_mint);
+    assert!(
+        chains
+            .machine
+            .banks_client
+            .get_account(ata)
+            .await
+            .unwrap()
+            .is_none(),
+        "the fresh recipient's ATA must not exist before the crossing"
+    );
+    let create_debit =
+        deposit_and_mint(&mut chains, "af1m", 2, 5_000_000, fresh.pubkey(), ata, true).await;
+
+    // The submission created the account as the recipient's token
+    // account for the wrapped mint, holding the crossed amount.
+    let acc = chains
+        .machine
+        .banks_client
+        .get_account(ata)
+        .await
+        .unwrap()
+        .expect("the submission must create the destination account");
+    assert_eq!(acc.owner, spl_token::id());
+    let state = TokenAccount::unpack(&acc.data).unwrap();
+    assert_eq!(state.mint, chains.wrapped_mint);
+    assert_eq!(state.owner, fresh.pubkey());
+    assert_eq!(state.amount, 5_000_000);
+    // The receipt was written exactly as for an ordinary crossing.
+    let receipt = read_receipt(&mut chains.machine, &machine_pid, DIR_SOLANA_TO_MACHINE, 2).await;
+    assert_eq!(receipt.amount, 5_000_000);
+    assert_eq!(receipt.recipient, fresh.pubkey());
+    // Fee-funding bound, measured: creation added exactly the
+    // rent-exempt minimum for one token account to the payer's
+    // debit — the ordinary crossing's own costs (nonce/receipt PDA
+    // rent + fee) are in both debits and cancel out.
+    assert_eq!(
+        create_debit - baseline_debit,
+        DESTINATION_ACCOUNT_RENT_LAMPORTS,
+        "creation must cost the payer exactly the bounded rent"
+    );
+    println!("drill A-F1 mint ok: first-time recipient's account created in-submission");
+}
+
+/// The same remedy in the unlock direction (Machine -> Solana):
+/// the burn's destination is a first-time holder of the source
+/// mint, and the unlock submission creates their ATA on Solana.
+#[tokio::test]
+async fn first_time_recipient_unlock_creates_destination_account() {
+    let mut chains = setup_chains().await;
+    let lock_pid = lock_program_id();
+
+    // Fund the wrapped side with one ordinary crossing in.
+    let recipient_pub = chains.recipient.pubkey();
+    let recipient_account = chains.recipient_token_account;
+    deposit_and_mint(
+        &mut chains,
+        "af1f",
+        1,
+        10_000_000,
+        recipient_pub,
+        recipient_account,
+        false,
+    )
+    .await;
+
+    // Baseline: burn -> unlock to the user's EXISTING account.
+    let user_pub = chains.user.pubkey();
+    let user_account = chains.user_token_account;
+    let baseline_debit = burn_and_unlock(
+        &mut chains,
+        "af1u",
+        1,
+        50_000,
+        user_pub,
+        user_account,
+        false,
+    )
+    .await;
+
+    // First-time recipient on the Solana side.
+    let fresh = Keypair::new();
+    let ata = derived_destination_token_account(&fresh.pubkey(), &chains.source_mint);
+    assert!(
+        chains
+            .sol
+            .banks_client
+            .get_account(ata)
+            .await
+            .unwrap()
+            .is_none(),
+        "the fresh recipient's ATA must not exist before the crossing"
+    );
+    let create_debit =
+        burn_and_unlock(&mut chains, "af1u", 2, 50_000, fresh.pubkey(), ata, true).await;
+
+    let acc = chains
+        .sol
+        .banks_client
+        .get_account(ata)
+        .await
+        .unwrap()
+        .expect("the submission must create the destination account");
+    assert_eq!(acc.owner, spl_token::id());
+    let state = TokenAccount::unpack(&acc.data).unwrap();
+    assert_eq!(state.mint, chains.source_mint);
+    assert_eq!(state.owner, fresh.pubkey());
+    assert_eq!(state.amount, 50_000);
+    let receipt = read_receipt(&mut chains.sol, &lock_pid, DIR_MACHINE_TO_SOLANA, 2).await;
+    assert_eq!(receipt.amount, 50_000);
+    assert_eq!(receipt.recipient, fresh.pubkey());
+    assert_eq!(
+        create_debit - baseline_debit,
+        DESTINATION_ACCOUNT_RENT_LAMPORTS,
+        "creation must cost the payer exactly the bounded rent"
+    );
+    println!("drill A-F1 unlock ok: first-time recipient's account created in-submission");
 }

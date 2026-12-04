@@ -511,6 +511,7 @@ async fn real_crossing_exports_a_bundle_that_verifies() {
         &chains.wrapped_mint,
         &chains.recipient_token_account,
         &machine_payer,
+        false,
     );
     submit(&mut chains.machine, &mint_ixs).await.unwrap();
     assert_eq!(

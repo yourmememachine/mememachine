@@ -101,6 +101,22 @@ impl RpcClient {
         Ok(Some((owner, data)))
     }
 
+    /// Lamport balance of an account at finalized commitment
+    /// (0 for a missing account — `getBalance` reports it that
+    /// way). Used for the destination-account creation funding
+    /// bound in main.rs (debate scope-2r4, A-F1): the payer must
+    /// provably cover the creation rent plus the submission fee
+    /// before a creating submission is broadcast.
+    pub fn account_lamports(&self, pubkey: &Pubkey) -> Result<u64> {
+        let r = self.call(
+            "getBalance",
+            json!([pubkey.to_string(), {"commitment": "finalized"}]),
+        )?;
+        r.get("value")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| RelayerError::Rpc("getBalance: no numeric value".into()))
+    }
+
     /// Decode an `EventRecord` account (a recorded deposit or burn).
     pub fn event_record(&self, record_pda: &Pubkey) -> Result<Option<EventRecord>> {
         match self.account_data(record_pda)? {

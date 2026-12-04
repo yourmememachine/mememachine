@@ -101,6 +101,7 @@ fn deposit_to_quorum_to_mint_instruction() {
         &wrapped_mint,
         &dest_token_account,
         &payer,
+        false,
     );
     assert_eq!(ixs.len(), 2);
     assert_eq!(ixs[0].program_id, solana_program::ed25519_program::ID);
