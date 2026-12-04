@@ -1107,6 +1107,56 @@ async fn unlock_over_dynamic_daily_cap_fails() {
 }
 
 #[tokio::test]
+async fn unlock_over_absolute_daily_cap_fails() {
+    // The absolute daily cap is the fixed ceiling underneath the
+    // dynamic percentage layer. The mint side pins it
+    // (`over_daily_cap_fails` in mint_tests.rs), but the lock side —
+    // the program that releases locked reserves — pinned only the
+    // dynamic daily cap, although the Unlock handler enforces the
+    // absolute cap first (check_and_record runs before the dynamic
+    // check). Absolute caps here are 10,000 per-tx / 25,000 daily;
+    // the 1,800,000 deposit keeps both dynamic caps above every
+    // amount used (1% per-tx ≈ 18,000, 5% daily ≈ 90,000), so only
+    // the absolute daily cap can refuse the third unlock.
+    let mut env = setup(10_000, 25_000, 2_000_000).await;
+    send_deposit(&mut env, 1_800_000, Pubkey::new_unique(), 1)
+        .await
+        .unwrap();
+    for nonce in 1..=2u64 {
+        let msg = burn_message(nonce, 10_000, env.user.pubkey(), env.source_mint);
+        let sigs = sign_attestation(&msg, &env.relayers, 3);
+        send_unlock(&mut env, msg, sigs).await.unwrap();
+    }
+    // Third unlock: inside the per-tx cap and both dynamic caps,
+    // but 30,000 window total exceeds the 25,000 absolute daily cap.
+    let msg3 = burn_message(3, 10_000, env.user.pubkey(), env.source_mint);
+    let sigs3 = sign_attestation(&msg3, &env.relayers, 3);
+    let result = send_unlock(&mut env, msg3, sigs3).await;
+    assert_custom_error(result, BridgeError::AmountExceedsDailyCap);
+    // The failed attempt changed nothing.
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.vault).await,
+        1_780_000
+    );
+    assert_eq!(total_locked(&mut env).await, 1_780_000);
+    // The user funded the 1,800,000 deposit from a 2,000,000 starting
+    // balance, so 220,000 = 200,000 un-deposited + 20,000 unlocked.
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.user_token_account).await,
+        220_000
+    );
+    // Nonce 3 was not consumed: a 5,000 unlock under the same nonce
+    // lands exactly on the daily cap and succeeds.
+    let msg3b = burn_message(3, 5_000, env.user.pubkey(), env.source_mint);
+    let sigs3b = sign_attestation(&msg3b, &env.relayers, 3);
+    send_unlock(&mut env, msg3b, sigs3b).await.unwrap();
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.user_token_account).await,
+        225_000
+    );
+}
+
+#[tokio::test]
 async fn admin_signatures_cannot_unlock() {
     let mut env = setup(100_000, 500_000, 2_000_000).await;
     send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
