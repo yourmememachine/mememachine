@@ -9,20 +9,18 @@ directory.
 The sections below are the dated verification log; this summary is
 the current state and supersedes their numbers.
 
-- **Tests:** bridge workspace **265 passed, 0 failed** (50
+- **Tests:** bridge workspace **266 passed, 0 failed** (50
   bridge-common unit + 4 cap-accounting property tests + 40 machine-bridge
-  + 39 solana-lock (38 + 1 precompile-cost) + 88 relayer + 29 proof bundle + 15 receipt
+  + 40 solana-lock (39 + 1 precompile-cost) + 88 relayer + 29 proof bundle + 15 receipt
   indexer, including the
   full local end-to-end drill and the 45-crossing volume drill);
   LaunchGuard **68 passed**, PQ vault **17 passed** and registry
   export **11 passed** (`programs/VERIFY.md`,
   `programs/PQ-VERIFY.md`); fork suite 79 OK.
-  Full `make verify` 2026-12-04: **858 passed, 0 failed**.
-  This run verifies commit `7dc05ff` (the round-20
-  A-F1 remedy: the relayer creates a first-time
-  recipient's destination token account inside the
-  submission;
-  off-chain relayer only, no program
+  Full `make verify` 2026-12-04: **859 passed, 0 failed**.
+  This run verifies commit `9af89d7` (the absolute
+  daily cap pinned on the lock side;
+  tests only, no program
   change, no SBF rebuild — the SBF
   pins below stand:
   solana_lock.so
