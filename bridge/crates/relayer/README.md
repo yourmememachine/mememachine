@@ -5,7 +5,7 @@ The off-chain relayer for the Machine bridge (BRIDGE.md sections
 3-of-5 attestations, collects a quorum, and submits `MintWrapped` /
 `Unlock` to the destination chain.
 
-**Status: built and tested locally (80 tests, see below). NOT
+**Status: built and tested locally (88 tests, see below). NOT
 deployed. NOT audited. No asset has crossed with it.** The deploy
 gate in BRIDGE.md section 5 applies to the relayer exactly as it
 does to the programs: live net, public RPC, fresh production keys,
@@ -83,6 +83,9 @@ cargo run --release -p relayer -- --config relayer.json run \
 
 The destination token account must be owned by the message recipient
 and hold the correct mint; the destination program enforces both.
+If the recipient's associated token account does not exist yet (a
+first-time recipient), the submission creates it in the same
+transaction — see Honest limits below.
 
 ## Tests
 
@@ -90,7 +93,7 @@ and hold the correct mint; the destination program enforces both.
 cargo test --release -p relayer
 ```
 
-74 unit tests (config validation, finality margin, deterministic
+80 unit tests (config validation, finality margin, deterministic
 expiry, signing against bridge-common's verifier, the audit log's
 hash chain — edited / deleted / reordered / forged entries
 detected, truncation and wholesale rewrite detected against a
@@ -99,26 +102,39 @@ collection incl. disagreement and 2-of-5 failure, malformed
 exchange files failing closed (truncated / garbage / empty,
 bad or forged signatures, tampered hash, wrong-nonce file),
 instruction
-account order and data round-trip, verified sender extraction from
+account order and data round-trip, destination-account planning
+(only the recipient's own ATA is ever created), the creation
+instruction's shape and the rent-plus-fee funding bound, verified
+sender extraction from
 parsed transactions — including the Coreum-style phantom deposit
 rejected, wrong-amount and wrong-destination transfers rejected,
 and a decoy top-level transfer ignored in favour of the real CPI
-transfer into the vault — watcher cursor behaviour) plus 6
+transfer into the vault — watcher cursor behaviour) plus 8
 integration tests (deposit -> 3-of-5 quorum -> MintWrapped
 instruction; expired attestation rejected; source-transfer binding
 in `tests/source_transfer_binding.rs`; and the full local
 end-to-end drill in `tests/full_drill.rs` — both directions executed
 against the real programs, with a forced pause and a forced
-relayer disagreement, plus the 45-crossing volume drill;
+relayer disagreement, plus the 45-crossing volume drill and two
+first-time-recipient drills that create the destination account
+inside the submission against the real ATA program;
 see `bridge/drills/LOCAL-DRILL.md`).
 
 ## Honest limits
 - **Phase-1 transport is files.** A peer-to-peer attestation
   protocol is a later, separately reviewed step; the collector's
   interface (`AttestationFile`) is the seam where it plugs in.
-- **One destination token account per submission** is supplied by
-  the operator. Deriving/creating recipients' associated token
-  accounts automatically is future work, and must be reviewed.
+- **Destination accounts are derived, and created when missing.**
+  With no explicit account, the relayer derives each recipient's
+  associated token account (round 17). Since the round-20 A-F1
+  remedy (2026-12-04), a missing destination account that is the
+  recipient's own ATA for the destination mint is created inside
+  the submission (the ATA program's CreateIdempotent), funded by
+  the payer under a fixed bound — the account's rent-exempt
+  minimum plus the one-signature fee — which the relayer checks
+  before broadcasting. A missing account of any other kind is
+  still a hard error, and an operator-supplied account remains
+  the operator's responsibility.
   The failure mode for a wrong account is safe and explicit: the
   bridge program checks on-chain that the destination account is
   owned by the message recipient and holds the wrapped mint, so a

@@ -7,6 +7,29 @@ or the audit surface, it gets a line here in the same commit or
 the next one. Routine docs and test-count syncs are omitted unless
 they record a security finding.
 
+- **2026-12-04 — `7dc05ff`** The round-20 A-F1 remedy
+  (operator-approved 2026-12-03): the relayer now
+  creates a first-time recipient's destination token
+  account inside the submission transaction — the ATA
+  program's CreateIdempotent instruction ahead of the
+  bridge instruction — instead of the crossing being
+  unsubmittable until its attestation expired. Creation
+  is narrow and bounded: only the message recipient's
+  own associated token account for the destination
+  mint, at most one per submission, funded by the
+  submission payer, and refused before broadcast
+  unless the payer covers the rent-exempt minimum
+  (2,039,280 lamports) plus the one-signature fee.
+  Missing non-ATA destination accounts keep the hard
+  error; existing accounts are validated as before;
+  quorum, caps and finality checks untouched. 8 new
+  tests (plan/funding unit tests plus two program-test
+  drills executing first-time-recipient crossings in
+  both directions, creation cost measured at exactly
+  the bounded rent). Off-chain relayer only; no
+  program change, no SBF rebuild. Localnet only; not
+  deployed.
+
 - **2026-12-03 — `ed861e8`** Code-review debate round 20
   (scope 2, fourth rotation: relayer; two reviewers,
   debate reconciled, no finding killed). Config

@@ -12,10 +12,10 @@ gate allows.
 
 ## Phase 0 — Public proof of work ($0) — *current*
 
-- Everything in the open: code, tests (257 bridge + 79 fork/ops +
+- Everything in the open: code, tests (265 bridge + 79 fork/ops +
   68 LaunchGuard + 11 registry export + 17 PQ vault + 130 RugCall
-  + 114 resolver JS + 174 app JS — 850 total
-  as of 2026-12-03), SBF hashes, runbooks, drills, honest status docs.
+  + 114 resolver JS + 174 app JS — 858 total
+  as of 2026-12-04), SBF hashes, runbooks, drills, honest status docs.
 - Free security passes: `cargo audit`, clippy, cargo-fuzz, plus a
   documented self-review checklist. (Sec3 X-Ray turned out to be
   paid-only and Soteria cannot read this codebase's toolchain —

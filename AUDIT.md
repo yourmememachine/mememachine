@@ -6,9 +6,9 @@ in one place, and so the scope is fixed in public before the
 engagement — an audit with a quietly narrowed scope is worse than
 none, because it looks like assurance.
 
-Last verified commit: `ed861e8` (2026-12-03; `make verify` green —
-bridge workspace 257 passed, LaunchGuard 68 passed, PQ vault 17
-passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 850). The pin is refreshed after every full verification run;
+Last verified commit: `7dc05ff` (2026-12-04; `make verify` green —
+bridge workspace 265 passed, LaunchGuard 68 passed, PQ vault 17
+passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 858). The pin is refreshed after every full verification run;
 STATUS.md and BRIDGE.md carry the same pin.
 
 ## What must be audited before real value moves
@@ -697,6 +697,35 @@ chain configuration gates any public chain launch. Both scopes:
 > recorded for the operator. The relayer was already
 > in Scope A. Auditors should still quote against the
 > current `main` HEAD.
+>
+> **Scope update 2026-12-04 (commit `7dc05ff`) — the
+> round-20 A-F1 remedy, approved by the operator
+> 2026-12-03 — off-chain relayer only, no program
+> change, no SBF rebuild.** The unpatched round-20
+> finding above is now fixed: when a crossing's
+> recipient has no destination token account yet and
+> the destination is the recipient's associated token
+> account for the destination mint, the relayer's
+> submission creates the account in the same
+> transaction (the ATA program's CreateIdempotent
+> instruction ahead of the bridge instruction; the
+> destination programs scan every preceding instruction
+> for the ed25519 attestation, so the binding is
+> unaffected). Creation is bounded: at most one account
+> per submission, funded by the submission payer, and
+> the relayer refuses to broadcast unless the payer
+> holds at least the account's rent-exempt minimum
+> (2,039,280 lamports) plus the one-signature fee.
+> A missing destination account of any other kind
+> remains the pre-existing hard error, and existing
+> accounts are validated exactly as before. 8 new
+> tests, including two program-test drills executing
+> first-time-recipient crossings in both directions
+> against the real ATA program, with the creation cost
+> measured at exactly the bounded rent over an ordinary
+> crossing. The relayer was already in Scope A.
+> Auditors should still quote against the current
+> `main` HEAD.
 
 ### Scope B — Chain configuration (gating: public chain claims)
 | Component | Where |
