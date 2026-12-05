@@ -69,10 +69,10 @@ while iterating; run the full `make verify` before opening a PR.
 ## 4. Expected totals
 
 At the time this walkthrough was written and tested end to end
-(2026-11-22, from a fresh clone of commit `b98b5d0`; totals updated 2026-12-04 for commit `9af89d7`), a green run
-reported **859 passed, 0 failed**:
+(2026-11-22, from a fresh clone of commit `b98b5d0`; totals updated 2026-12-05 for commit `9edea11`), a green run
+reported **860 passed, 0 failed**:
 
-- bridge workspace 266
+- bridge workspace 267
 - programs workspace 226 (LaunchGuard 68, PQ vault 17, registry
   export 11, RugCall program 130)
 - fork/ops suite 79
