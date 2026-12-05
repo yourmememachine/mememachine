@@ -997,6 +997,33 @@ async fn unlock_replay_fails() {
 }
 
 #[tokio::test]
+async fn unlock_with_large_nonce_gap_succeeds() {
+    let mut env = setup(100_000, 500_000, 2_000_000).await;
+    send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
+        .await
+        .unwrap();
+    // Nonces are PDA-keyed, not sequential: a jump from 1 to 1,000,000
+    // is fine (the source chain's relayers own nonce assignment).
+    // Mirrors large_nonce_gap_mints on the mint side; the lock side —
+    // the program that releases locked reserves — had no equivalent.
+    // 400 stays under the dynamic per-tx cap (1% of the locked total,
+    // 500 before the first unlock and 496 after it).
+    let msg = burn_message(1, 400, env.user.pubkey(), env.source_mint);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_unlock(&mut env, msg, sigs).await.unwrap();
+    warp(&mut env).await;
+    let msg2 = burn_message(1_000_000, 400, env.user.pubkey(), env.source_mint);
+    let sigs2 = sign_attestation(&msg2, &env.relayers, 3);
+    send_unlock(&mut env, msg2, sigs2).await.unwrap();
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 49_200);
+    assert_eq!(
+        token_balance(&mut env.context.banks_client, &env.user_token_account).await,
+        1_950_800
+    );
+    assert_eq!(total_locked(&mut env).await, 49_200);
+}
+
+#[tokio::test]
 async fn unlock_over_dynamic_per_tx_cap_fails() {
     let mut env = setup(100_000, 500_000, 2_000_000).await;
     send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
