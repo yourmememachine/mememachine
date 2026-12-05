@@ -373,6 +373,13 @@ fn verify_bundle_inner(
     }
     let direction = Direction::parse(&bundle.direction)
         .map_err(|_| BundleError::UnknownDirection(bundle.direction.clone()))?;
+    // Debate round 2026-12-05 (A-F1): a proof artifact carries only
+    // the canonical labels Direction::label() emits; the relayer
+    // CLI shorthand ("s2m"/"m2s") accepted by Direction::parse must
+    // not verify here. CLI parsing stays lenient.
+    if bundle.direction != direction.label() {
+        return Err(BundleError::UnknownDirection(bundle.direction.clone()));
+    }
 
     let message = bundle
         .message
@@ -1008,6 +1015,20 @@ mod tests {
         assert_eq!(
             verify_bundle(&bundle),
             Err(BundleError::Attestation(BridgeError::ExpiredAttestation))
+        );
+    }
+
+    #[test]
+    fn debate_r4_direction_alias_fails() {
+        // Debate round 2026-12-05 (A-F1): the bundle format only
+        // ever carries the canonical labels; the relayer CLI
+        // shorthand "s2m" must not verify in a proof artifact.
+        let fx = fixture();
+        let mut bundle = fx.bundle.clone();
+        bundle.direction = "s2m".to_string();
+        assert_eq!(
+            verify_bundle(&bundle),
+            Err(BundleError::UnknownDirection("s2m".to_string()))
         );
     }
 

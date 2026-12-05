@@ -734,6 +734,11 @@ pub fn check_dynamic_caps_with_bps(
     per_tx_bps: u64,
     daily_bps: u64,
 ) -> Result<(), BridgeError> {
+    // Debate round 2026-12-05 (A-F3): bps above the denominator
+    // silently disables the cap; fail closed instead.
+    if per_tx_bps > BPS_DENOMINATOR || daily_bps > BPS_DENOMINATOR {
+        return Err(BridgeError::InvalidState);
+    }
     if (amount as u128) * (BPS_DENOMINATOR as u128)
         > (reference_supply as u128) * (per_tx_bps as u128)
     {
@@ -806,9 +811,23 @@ pub fn verify_admins(
 /// really 3-of-4 (debate round 2026-11-23, B-F3). Mapped to
 /// `InvalidState`, like the default key.
 pub fn validate_member_set(members: &[Pubkey]) -> Result<(), BridgeError> {
+    // Debate round 2026-12-05 (A-F2): an empty set vacuously passed.
+    if members.is_empty() {
+        return Err(BridgeError::InvalidState);
+    }
     for (i, m) in members.iter().enumerate() {
         if m == &Pubkey::default() || !m.is_on_curve() {
             return Err(BridgeError::InvalidState);
+        }
+        // Debate round 2026-12-05 (B-F1): small-order (torsion)
+        // points are on-curve but weak — no private key exists, yet
+        // a signature verifies for them under plain (non-strict)
+        // ed25519 verification, which is what the precompile uses
+        // when its strict feature is inactive. Reject dalek weak
+        // keys, mirroring verify_strict.
+        match VerifyingKey::from_bytes(&m.to_bytes()) {
+            Ok(vk) if !vk.is_weak() => {}
+            _ => return Err(BridgeError::InvalidState),
         }
         if members[..i].contains(m) {
             return Err(BridgeError::DuplicateRelayerSignature);
@@ -2487,6 +2506,59 @@ mod init_gate_tests {
         assert_eq!(
             validate_member_set(&with_dup),
             Err(BridgeError::DuplicateRelayerSignature)
+        );
+    }
+
+    #[test]
+    fn debate_r4_member_set_rejects_small_order_keys() {
+        // Debate round 2026-12-05 (B-F1): small-order (torsion)
+        // points are on-curve, so the off-curve check passes them,
+        // yet no private key exists and a signature can be forged
+        // under plain (non-strict) verification — the mode the
+        // ed25519 precompile uses when the strict feature is
+        // inactive. Identity point:
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut set = on_curve_keys(61, 5);
+        set[2] = Pubkey::new_from_array(identity);
+        assert_eq!(
+            validate_member_set(&set),
+            Err(BridgeError::InvalidState)
+        );
+        // Point (0, -1) with sign bit:
+        let mut neg_one = [0xffu8; 32];
+        neg_one[0] = 0xec;
+        let mut set2 = on_curve_keys(61, 5);
+        set2[1] = Pubkey::new_from_array(neg_one);
+        assert_eq!(
+            validate_member_set(&set2),
+            Err(BridgeError::InvalidState)
+        );
+    }
+
+    #[test]
+    fn debate_r4_member_set_rejects_empty_set() {
+        // Debate round 2026-12-05 (A-F2): an empty set vacuously
+        // passed the per-element loop.
+        assert_eq!(validate_member_set(&[]), Err(BridgeError::InvalidState));
+    }
+
+    #[test]
+    fn debate_r4_dynamic_caps_reject_bps_above_denominator() {
+        // Debate round 2026-12-05 (A-F3): bps above 10,000 silently
+        // disables the cap instead of failing closed.
+        assert_eq!(
+            check_dynamic_caps_with_bps(1_000, 1_000, 1_000, 20_000, 500),
+            Err(BridgeError::InvalidState)
+        );
+        assert_eq!(
+            check_dynamic_caps_with_bps(1_000, 1_000, 1_000, 100, 10_001),
+            Err(BridgeError::InvalidState)
+        );
+        // Exactly 100% is a deliberate cap and stays allowed.
+        assert_eq!(
+            check_dynamic_caps_with_bps(1_000, 1_000, 1_000, 10_000, 10_000),
+            Ok(())
         );
     }
 
