@@ -6,9 +6,9 @@ in one place, and so the scope is fixed in public before the
 engagement — an audit with a quietly narrowed scope is worse than
 none, because it looks like assurance.
 
-Last verified commit: `9edea11` (2026-12-05; `make verify` green —
-bridge workspace 267 passed, LaunchGuard 68 passed, PQ vault 17
-passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 860). The pin is refreshed after every full verification run;
+Last verified commit: `c955e1e` (2026-12-05; `make verify` green —
+bridge workspace 271 passed, LaunchGuard 68 passed, PQ vault 17
+passed, registry export 11 passed, RugCall 130 passed, fork suite 79 OK, resolver JS suite 114 passed, app JS suite 174 passed; repo total 864). The pin is refreshed after every full verification run;
 STATUS.md and BRIDGE.md carry the same pin.
 
 ## What must be audited before real value moves
@@ -727,6 +727,32 @@ chain configuration gates any public chain launch. Both scopes:
 > Auditors should still quote against the current
 > `main` HEAD.
 
+> **Scope update 2026-12-05 (commit `c955e1e`) — debate
+> round 22, scope 4 fourth rotation (bridge-common +
+> proof-bundle) — program-shared library change, SBF
+> rebuilt.** Two independent reviewers audited the scope
+> cold (A: 3 Low; B: 1 High), debated finding-by-finding —
+> every finding conceded by both sides, none killed, no
+> deadlock. **B-F1 (High):** `validate_member_set` accepted
+> small-order (torsion) ed25519 keys — on-curve, so the
+> round-10 off-curve rejection passed them, yet no private
+> key exists and a signature verifies for them under plain
+> (non-strict) verification, the mode the ed25519
+> precompile uses when its strict feature is inactive; an
+> installed weak relayer key would silently cut the
+> effective quorum. The validator now rejects dalek weak
+> keys (mirroring `verify_strict`), and also rejects an
+> empty set (A-F2, Low latent). `check_dynamic_caps_with_bps`
+> now rejects bps above the 10,000 denominator instead of
+> silently disabling the cap (A-F3, Low latent). The
+> proof-bundle verifier now accepts only the canonical
+> direction labels in a bundle (A-F1, Low); relayer CLI
+> parsing stays lenient. 4 new regression tests, all
+> reproduced failing before the fix. SBF rebuilt:
+> solana_lock.so `91bf0d1d…` (248,704 B), machine_bridge.so
+> `f382df1f…` (249,536 B). Bridge workspace **271 passed,
+> 0 failed**; repo total **864**. Local only — see N3.
+>
 ### Scope B — Chain configuration (gating: public chain claims)
 | Component | Where |
 |---|---|

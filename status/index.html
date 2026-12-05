@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>Machine — status snapshot</h1>
-<p class="small">Static snapshot generated 2026-12-03 by
+<p class="small">Static snapshot generated 2026-12-05 by
 <code>status/generate.py</code> from this repository's own records
 (<code>STATUS.md</code>, <code>bridge/drills/last-drill.md</code>, the
 VERIFY logs). It is not a live monitor: nothing here polls a chain,
@@ -43,11 +43,11 @@ Regenerate with <code>python3 status/generate.py</code>.</p>
 
 <section>
   <h2>Verification (local test suites)</h2>
-  <p>Full local <code>make verify</code> run on 2026-12-04 against
-  commit <code>9af89d7</code>: <strong>859 passed, 0 failed</strong>.</p>
+  <p>Full local <code>make verify</code> run on 2026-12-05 against
+  commit <code>c955e1e</code>: <strong>864 passed, 0 failed</strong>.</p>
   <table>
     <tr><th>Suite</th><th>Passed</th></tr>
-    <tr><td>Bridge workspace</td><td>266</td></tr>
+    <tr><td>Bridge workspace</td><td>271</td></tr>
     <tr><td>LaunchGuard</td><td>68</td></tr>
     <tr><td>PQ vault</td><td>17</td></tr>
     <tr><td>Registry export</td><td>11</td></tr>
@@ -75,8 +75,8 @@ Regenerate with <code>python3 status/generate.py</code>.</p>
   <h2>Program builds (SBF, local only)</h2>
   <table>
     <tr><th>Artifact</th><th>Size</th><th>sha256</th></tr>
-      <tr><td><code>solana_lock.so</code></td><td>215,024 B</td><td><code>381852c9…</code></td></tr>
-      <tr><td><code>machine_bridge.so</code></td><td>215,864 B</td><td><code>f66454d5…</code></td></tr>
+      <tr><td><code>solana_lock.so</code></td><td>248,704 B</td><td><code>91bf0d1d…</code></td></tr>
+      <tr><td><code>machine_bridge.so</code></td><td>249,536 B</td><td><code>f382df1f…</code></td></tr>
       <tr><td><code>launch_guard.so</code></td><td>139,352 B</td><td><code>8153dd4f755e0b0c2be088635f0b125206d4f9d49214cfd1d63d2f4ba30a2c16</code></td></tr>
       <tr><td><code>pq_vault.so</code></td><td>148,944 B</td><td><code>b6a52b936b9af8c9fb7b60dcf1664a1bfde2bb18e62333ae00ad0048ea9c74d7</code></td></tr>
   </table>

@@ -47,7 +47,7 @@ Machine's answer is to move the protections into the chain itself:
 
 Everything claimed in this paper is implemented and tested in the public
 repository, or is explicitly labelled as not yet done. Machine today is
-a single-node localnet with 860 automated tests passing across its
+a single-node localnet with 864 automated tests passing across its
 bridge, launch standard, post-quantum vault, registry export, proof
 bundle, receipt indexer, RugCall, its JavaScript suites, and fork checks. It is not audited, it is not
 deployed, and no real asset has crossed its bridge. The launch is
@@ -571,11 +571,11 @@ and re-run green the same day; re-runnable by anyone):
 
 | Suite | Tests | Covers |
 |---|---|---|
-| Bridge workspace | 267 passing | bridge-common (54), machine-bridge (40), solana-lock (41, incl. precompile-cost), relayer (88), proof bundle (29), receipt indexer (15) |
+| Bridge workspace | 271 passing | bridge-common (57), machine-bridge (40), solana-lock (41, incl. precompile-cost), relayer (88), proof bundle (30), receipt indexer (15) |
 | Programs workspace | 226 passing | LaunchGuard (68), PQ vault (17), registry export (11), RugCall (130) |
 | Fork suite | 79 checks OK | genesis, patches, chain bring-up, ops/deploy script behaviour |
 | RugCall JS suites | 288 passing | resolver (114), app (174) |
-| **Total** | **860** | |
+| **Total** | **864** | |
 
 Beyond unit and integration tests: cargo-fuzz harnesses run against
 the message and sysvar parsers and the crossing-receipt
@@ -678,7 +678,7 @@ will be claimed only when a mechanism exists and has been used.
   and unexercised.
 - **Vesting is a commitment, not a lockup** (Section 4.4).
 - **Small numbers, honestly framed.** Solana runs ~1,000+ validators
-  and years of production load; Machine runs one local node and 860
+  and years of production load; Machine runs one local node and 864
   tests. Machine's claim is narrower and, we believe, more durable:
   a launch standard that exists nowhere else, a bridge designed
   against the industry's own post-mortems, and a public record that
@@ -709,7 +709,7 @@ or it doesn't ship.
 | Dynamic caps (unlock) | 1% per tx / 5% per 216,000 slots of live locked total; quarter strength for 216,000 slots after any unpause |
 | LaunchGuard minimums | Authorities revoked; ≥10% of supply locked ≥6,480,000 slots (30 days) |
 | Demo launch mint | `AjTP23T2HhMryZVDPpzVYrTsWHgH6jKkMt9b8cLdn7hc` (localnet, worthless) |
-| Tests | 860 passing (267 bridge workspace, 68 LaunchGuard, 17 PQ vault, 11 registry export, 130 RugCall, 79 fork/ops checks, 114 resolver JS, 174 app JS) |
+| Tests | 864 passing (271 bridge workspace, 68 LaunchGuard, 17 PQ vault, 11 registry export, 130 RugCall, 79 fork/ops checks, 114 resolver JS, 174 app JS) |
 | Licence | Apache-2.0 |
 
 ## Appendix B — Document map

@@ -176,6 +176,19 @@ binary above stands. Built with
 | `solana_lock.so` | 215,024 | `381852c93c60147e7baef30878a153924e6e36b5f879fd893209bdb5233a8d8c` |
 | `machine_bridge.so` | 215,864 | `f66454d5571bb2ac0f78688f30dca5a80d419030264b2427b602d2c8d63b1888` |
 
+**Rebuilt 2026-12-05** from the code-review debate round 22
+change (`c955e1e`: `validate_member_set` rejects small-order
+ed25519 keys and empty sets; dynamic-cap bps bounded; see
+the AUDIT.md scope update). Bridge programs only — LaunchGuard
+was not touched and its binary above stands. Same scratch-tree
+method; this toolchain's `cargo-build-sbf` takes the lockfile
+flag after `--` (`cargo build-sbf --manifest-path … -- --locked`).
+
+| Artifact | Size (bytes) | sha256 |
+|---|---|---|
+| `solana_lock.so` | 248,704 | `91bf0d1d8127b09f62efcfa8d6e21b877843f13cb97ff41055b41d144a3386fd` |
+| `machine_bridge.so` | 249,536 | `f382df1f8515003dfeac0e53678b2f2554bc2a6f59bf59b3f360326b248ea000` |
+
 ## Why the build does not run directly against the bridge workspace
 
 `bridge/deploy/build-sbf.sh` against the workspace fails before any

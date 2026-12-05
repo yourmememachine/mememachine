@@ -7,6 +7,25 @@ or the audit surface, it gets a line here in the same commit or
 the next one. Routine docs and test-count syncs are omitted unless
 they record a security finding.
 
+- **2026-12-05 — `c955e1e`** Code-review debate round 22
+  (scope 4, fourth rotation: bridge-common + proof-bundle;
+  two reviewers, debate reconciled, no finding killed).
+  `validate_member_set` now rejects small-order (torsion)
+  ed25519 member keys — on-curve but weak: no private key
+  exists, yet a signature verifies under plain (non-strict)
+  verification, the precompile's mode when its strict
+  feature is inactive, so an installed weak relayer/admin
+  key silently cut the effective quorum (B-F1, High). The
+  same validator now rejects an empty set (A-F2, Low
+  latent). `check_dynamic_caps_with_bps` rejects bps
+  above 10,000 instead of silently disabling the cap
+  (A-F3, Low latent). The proof-bundle verifier accepts
+  only canonical direction labels in a bundle (A-F1, Low).
+  4 new regression tests, reproduced failing first. SBF
+  rebuilt: solana_lock.so `91bf0d1d…` (248,704 B),
+  machine_bridge.so `f382df1f…` (249,536 B). Localnet
+  only; not deployed.
+
 - **2026-12-04 — `7dc05ff`** The round-20 A-F1 remedy
   (operator-approved 2026-12-03): the relayer now
   creates a first-time recipient's destination token
