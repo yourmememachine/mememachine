@@ -524,6 +524,63 @@ async fn send_unlock(
     env.context.banks_client.process_transaction(tx).await
 }
 
+fn sign_hash(hash: &[u8; 32], keys: &[Keypair], n: usize) -> Vec<RelayerSignature> {
+    keys.iter()
+        .take(n)
+        .map(|k| {
+            let sig = k.sign_message(hash);
+            let mut bytes = [0u8; 64];
+            bytes.copy_from_slice(sig.as_ref());
+            RelayerSignature {
+                relayer: k.pubkey(),
+                signature: bytes,
+            }
+        })
+        .collect()
+}
+
+async fn send_unlock_with_precompile_hash(
+    env: &mut Env,
+    message: BridgeMessage,
+    signatures: Vec<RelayerSignature>,
+    precompile_hash: &[u8; 32],
+) -> Result<(), solana_program_test::BanksClientError> {
+    // Like send_unlock, but the ed25519 precompile instruction
+    // carries `precompile_hash` as its message instead of the real
+    // message hash — the shape of an attestation for a *different*
+    // message.
+    let program_id = program_id();
+    let (config_pda, _) = config_pda(&program_id);
+    let (nonce_pda, _) = nonce_pda(&program_id, DIR_MACHINE_TO_SOLANA, message.nonce);
+    let (receipt_pda, _) = receipt_pda(&program_id, DIR_MACHINE_TO_SOLANA, message.nonce);
+    let (authority_pda, _) = authority_pda(&program_id);
+    let blockhash = env.context.banks_client.get_latest_blockhash().await.unwrap();
+    let ed25519_ix = build_ed25519_instruction(precompile_hash, &signatures);
+    let ix = Instruction::new_with_borsh(
+        program_id,
+        &LockInstruction::Unlock { message },
+        vec![
+            AccountMeta::new(config_pda, false),
+            AccountMeta::new(env.vault, false),
+            AccountMeta::new(env.user_token_account, false),
+            AccountMeta::new(nonce_pda, false),
+            AccountMeta::new_readonly(authority_pda, false),
+            AccountMeta::new(env.context.payer.pubkey(), true),
+            AccountMeta::new_readonly(spl_token::id(), false),
+            AccountMeta::new_readonly(solana_sdk::system_program::id(), false),
+            AccountMeta::new_readonly(solana_sdk::sysvar::instructions::id(), false),
+            AccountMeta::new(receipt_pda, false),
+        ],
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &[ed25519_ix, ix],
+        Some(&env.context.payer.pubkey()),
+        &[&env.context.payer],
+        blockhash,
+    );
+    env.context.banks_client.process_transaction(tx).await
+}
+
 async fn warp(env: &mut Env) {
     // Advance the slot so the next transaction gets a fresh blockhash.
     // program-test reuses the blockhash within a slot, and the bank
@@ -1090,6 +1147,56 @@ async fn unlock_with_duplicate_relayer_signature_fails() {
     // The failed attempt changed nothing: the vault still holds
     // the full deposit and the nonce is unconsumed, so a genuine
     // 3-of-5 quorum for the same message still unlocks.
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 50_000);
+    assert_eq!(total_locked(&mut env).await, 50_000);
+    let sigs = sign_attestation(&msg, &env.relayers, 3);
+    send_unlock(&mut env, msg, sigs).await.unwrap();
+    assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 49_500);
+    assert_eq!(total_locked(&mut env).await, 49_500);
+}
+
+#[tokio::test]
+async fn unlock_with_wrong_domain_or_length_attestation_fails() {
+    // A quorum of genuine relayer signatures over the WRONG hash
+    // attests some other message, not this one (added 2026-12-06,
+    // daily build). The mint side has pinned both shapes since the
+    // attestation format shipped (attestation_with_wrong_domain_
+    // separator_fails, attestation_with_wrong_message_length_
+    // fails); the lock side — the program that releases locked
+    // reserves — had no equivalent test, although a hash-binding
+    // slip here would let an attestation minted for another
+    // protocol or a truncated encoding release real reserves.
+    let mut env = setup(100_000, 500_000, 2_000_000).await;
+    send_deposit(&mut env, 50_000, Pubkey::new_unique(), 1)
+        .await
+        .unwrap();
+    // 500 is exactly 1% of the 50,000 locked — inside every cap,
+    // so only the attestation check can refuse these unlocks.
+    let msg = burn_message(1, 500, env.user.pubkey(), env.source_mint);
+
+    // Shape 1: signatures over a hash built with the wrong domain
+    // separator — the program finds no precompile entries over
+    // the real message hash.
+    let wrong_domain_hash =
+        solana_sdk::hash::hashv(&[b"WRONG-DOMAIN", &msg.canonical_bytes()]).to_bytes();
+    let sigs = sign_hash(&wrong_domain_hash, &env.relayers, 3);
+    let result =
+        send_unlock_with_precompile_hash(&mut env, msg.clone(), sigs, &wrong_domain_hash).await;
+    assert_custom_error(result, BridgeError::MissingAttestation);
+
+    // Shape 2: signatures over a hash of a truncated canonical
+    // encoding — again not an attestation for this message.
+    let canonical = msg.canonical_bytes();
+    let wrong_length_hash =
+        solana_sdk::hash::hashv(&[DOMAIN_SEPARATOR, &canonical[..100]]).to_bytes();
+    let sigs = sign_hash(&wrong_length_hash, &env.relayers, 3);
+    let result =
+        send_unlock_with_precompile_hash(&mut env, msg.clone(), sigs, &wrong_length_hash).await;
+    assert_custom_error(result, BridgeError::MissingAttestation);
+
+    // Both failed attempts changed nothing: the vault still holds
+    // the full deposit and the nonce is unconsumed, so a genuine
+    // 3-of-5 quorum over the real hash still unlocks.
     assert_eq!(token_balance(&mut env.context.banks_client, &env.vault).await, 50_000);
     assert_eq!(total_locked(&mut env).await, 50_000);
     let sigs = sign_attestation(&msg, &env.relayers, 3);
