@@ -9,21 +9,19 @@ directory.
 The sections below are the dated verification log; this summary is
 the current state and supersedes their numbers.
 
-- **Tests:** bridge workspace **271 passed, 0 failed** (53
+- **Tests:** bridge workspace **272 passed, 0 failed** (53
   bridge-common unit + 4 cap-accounting property tests + 40 machine-bridge
-  + 41 solana-lock (40 + 1 precompile-cost) + 88 relayer + 30 proof bundle + 15 receipt
+  + 42 solana-lock (41 + 1 precompile-cost) + 88 relayer + 30 proof bundle + 15 receipt
   indexer, including the
   full local end-to-end drill and the 45-crossing volume drill);
   LaunchGuard **68 passed**, PQ vault **17 passed** and registry
   export **11 passed** (`programs/VERIFY.md`,
   `programs/PQ-VERIFY.md`); fork suite 79 OK.
-  Full `make verify` 2026-12-05: **864 passed, 0 failed**.
-  This run verifies commit `c955e1e` (code-review
-  debate round 22, scope 4: member-set validation
-  rejects small-order ed25519 keys and empty sets,
-  dynamic-cap bps bounded, proof-bundle direction
-  canonicalised; SBF rebuilt:
-  solana_lock.so
+  Full `make verify` 2026-12-06: **865 passed, 0 failed**.
+  This run verifies commit `8fbf240` (wrong-domain and
+  truncated-encoding attestation hashes pinned on the lock
+  side; tests only, no SBF rebuild — the current SBF builds
+  remain those of `c955e1e`: solana_lock.so
   `91bf0d1d…` (248,704 B), machine_bridge.so `f382df1f…`
   (249,536 B).
 - **PQ Vault (2026-11-19, commit `8ca345c`):** new native
